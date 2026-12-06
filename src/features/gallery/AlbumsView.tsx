@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { Button, Dialog, Icon, IconButton, TextField } from "../../components/ui";
 import { onActivateKey } from "../../components/ui/utils/keyboard";
+import { DEMO_VIDEO_DATA_URI } from "../../lib/ipc/demoVideo";
 import type { AlbumItem, PhotoItem } from "../../lib/ipc/library";
-import { resolvePhotoThumbSrc } from "../../lib/ipc/libraryAdapter";
+import { resolvePhotoFullSrc, resolvePhotoThumbSrc } from "../../lib/ipc/libraryAdapter";
+import { isVideoItem } from "../../lib/ipc/mediaTypes";
+import { isTauriRuntime } from "../../lib/ipc/window";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useToastStore } from "../../stores/toastStore";
 import { GalleryView } from "./GalleryView";
@@ -26,6 +29,7 @@ export function AlbumsView({ onOpenPhoto }: AlbumsViewProps) {
   const [albumName, setAlbumName] = useState("");
   const [renamingAlbum, setRenamingAlbum] = useState<AlbumItem | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [videoCoverFallbackIds, setVideoCoverFallbackIds] = useState<Record<number, true>>({});
 
   const activeAlbum = albums.find((a) => a.id === selectedAlbumId);
   if (activeAlbum) {
@@ -58,7 +62,7 @@ export function AlbumsView({ onOpenPhoto }: AlbumsViewProps) {
       {albums.length === 0 ? (
         <div className={styles.emptyState} data-testid="albums-empty-state">
           <Icon name="album" size={40} />
-          <div className={styles.emptyTitle}>Tidak ada album</div>
+          <div className={styles.emptyTitle}>Tidak ada media</div>
           <div className={styles.emptyHint}>
             Buat album baru untuk mengelompokkan dan menyimpan momen favorit Anda.
           </div>
@@ -82,12 +86,34 @@ export function AlbumsView({ onOpenPhoto }: AlbumsViewProps) {
                   onKeyDown={onActivateKey(() => setSelectedAlbumId(album.id))}
                 >
                   {coverPhoto && album.photoCount > 0 ? (
-                    <img
-                      src={resolvePhotoThumbSrc(coverPhoto)}
-                      alt={album.name}
-                      decoding="async"
-                      className={styles.albumCoverImg}
-                    />
+                    isVideoItem(coverPhoto) &&
+                    (!isTauriRuntime() || videoCoverFallbackIds[coverPhoto.id]) ? (
+                      <video
+                        src={
+                          isTauriRuntime()
+                            ? `${resolvePhotoFullSrc(coverPhoto)}#t=0.35`
+                            : `${DEMO_VIDEO_DATA_URI}#t=0.35`
+                        }
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className={styles.albumCoverImg}
+                      />
+                    ) : (
+                      <img
+                        src={resolvePhotoThumbSrc(coverPhoto)}
+                        alt={album.name}
+                        decoding="async"
+                        className={styles.albumCoverImg}
+                        onError={() => {
+                          if (isVideoItem(coverPhoto)) {
+                            setVideoCoverFallbackIds((prev) =>
+                              prev[coverPhoto.id] ? prev : { ...prev, [coverPhoto.id]: true },
+                            );
+                          }
+                        }}
+                      />
+                    )
                   ) : (
                     <Icon name="album" size={28} />
                   )}

@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent,
   type WheelEvent,
 } from "react";
@@ -23,6 +24,7 @@ import {
   type MenuItemDef,
 } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
+import { DEMO_VIDEO_DATA_URI } from "../../lib/ipc/demoVideo";
 import type { PhotoItem } from "../../lib/ipc/library";
 import {
   libraryAdapter,
@@ -69,6 +71,10 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
     return () => ro.disconnect();
   }, []);
   const dragOrigin = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const isPointerDownRef = useRef(false);
+  const pointerMovedRef = useRef(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [filmThumbFallbackIds, setFilmThumbFallbackIds] = useState<Record<number, true>>({});
 
   const photos = useLibraryStore((s) => s.photos);
   const togglePhotoFavorite = useLibraryStore((s) => s.togglePhotoFavorite);
@@ -427,25 +433,63 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("[data-viewer-overlay='true']")) return;
+    pointerMovedRef.current = false;
+    if (!isMagnified) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    isPointerDownRef.current = true;
     setDragging(true);
     dragOrigin.current = { x: e.clientX, y: e.clientY, panX, panY };
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
-    setPan(
-      dragOrigin.current.panX + (e.clientX - dragOrigin.current.x),
-      dragOrigin.current.panY + (e.clientY - dragOrigin.current.y),
-    );
+    if (!isPointerDownRef.current) return;
+    const dx = e.clientX - dragOrigin.current.x;
+    const dy = e.clientY - dragOrigin.current.y;
+    if (Math.hypot(dx, dy) > 4) {
+      pointerMovedRef.current = true;
+    }
+    setPan(dragOrigin.current.panX + dx, dragOrigin.current.panY + dy);
   };
 
   const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (!isPointerDownRef.current) return;
+    isPointerDownRef.current = false;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     setDragging(false);
+  };
+
+  const handleCanvasClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (pointerMovedRef.current || isMagnified) return;
+    if ((e.target as HTMLElement).closest("[data-viewer-overlay='true']")) return;
+    const img = imgRef.current;
+    if (img) {
+      const rect = img.getBoundingClientRect();
+      const swapped = rotationDeg % 180 !== 0;
+      const natW =
+        (swapped
+          ? img.naturalHeight || activePhoto.height
+          : img.naturalWidth || activePhoto.width) || rect.width;
+      const natH =
+        (swapped
+          ? img.naturalWidth || activePhoto.width
+          : img.naturalHeight || activePhoto.height) || rect.height;
+      const fit = Math.min(rect.width / natW, rect.height / natH, 1);
+      const paintedW = natW * fit;
+      const paintedH = natH * fit;
+      const left = rect.left + (rect.width - paintedW) / 2;
+      const top = rect.top + (rect.height - paintedH) / 2;
+      if (
+        e.clientX >= left &&
+        e.clientX <= left + paintedW &&
+        e.clientY >= top &&
+        e.clientY <= top + paintedH
+      ) {
+        return;
+      }
+    }
+    closeViewer();
   };
 
   const availW = Math.max(160, canvasBox.w);
@@ -615,6 +659,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onClick={handleCanvasClick}
               onDoubleClick={() => {
                 // Ignore trailing second click from gallery double-click right as Viewer mounts
                 if (Date.now() - mountedAtRef.current < 400) return;
@@ -623,6 +668,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
               }}
             >
               <img
+                ref={imgRef}
                 key={activePhoto.id}
                 src={fullSrc}
                 alt={activePhoto.fileName}
@@ -912,11 +958,33 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
                           onClick={() => void openViewer(item.id)}
                           onKeyDown={onActivateKey(() => void openViewer(item.id))}
                         >
-                          <img
-                            src={resolvePhotoThumbSrc(item)}
-                            alt={item.fileName}
-                            className={styles.filmImg}
-                          />
+                          {isVideoItem(item) &&
+                          (!isTauriRuntime() || filmThumbFallbackIds[item.id]) ? (
+                            <video
+                              src={
+                                isTauriRuntime()
+                                  ? `${resolvePhotoFullSrc(item)}#t=0.35`
+                                  : `${DEMO_VIDEO_DATA_URI}#t=0.35`
+                              }
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className={styles.filmImg}
+                            />
+                          ) : (
+                            <img
+                              src={resolvePhotoThumbSrc(item)}
+                              alt={item.fileName}
+                              className={styles.filmImg}
+                              onError={() => {
+                                if (isVideoItem(item)) {
+                                  setFilmThumbFallbackIds((prev) =>
+                                    prev[item.id] ? prev : { ...prev, [item.id]: true },
+                                  );
+                                }
+                              }}
+                            />
+                          )}
                         </div>
                       );
                     })}

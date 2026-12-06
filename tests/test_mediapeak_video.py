@@ -219,6 +219,25 @@ def run_tests() -> None:
             assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "true"
             page.get_by_test_id("video-fullscreen-btn").click()
 
+            # Test Photo Viewer: filmstrip video thumbnail + click empty space outside photo returns to gallery
+            page.get_by_test_id("viewer-back-btn").click()
+            expect(page.get_by_test_id("gallery-view")).to_be_visible()
+            page.get_by_test_id("media-filter-photo").click()
+            page.locator("[data-testid^='photo-tile-']").first.click()
+            expect(page.get_by_test_id("viewer-canvas")).to_be_visible()
+            filmstrip = page.get_by_test_id("viewer-filmstrip")
+            if filmstrip.is_visible():
+                assert filmstrip.locator("video").count() >= 1 or filmstrip.locator("img").count() >= 1
+            canvas_box = page.get_by_test_id("viewer-canvas").bounding_box()
+            assert canvas_box is not None
+            page.mouse.click(canvas_box["x"] + 120, canvas_box["y"] + 120)
+            expect(page.get_by_test_id("gallery-view")).to_be_visible()
+
+            # Test empty state shows "Tidak ada media"
+            page.get_by_test_id("gallery-search-input").fill("__NO_MATCH_XYZ_999__")
+            expect(page.get_by_text("Tidak ada media")).to_be_visible()
+            page.get_by_test_id("gallery-search-clear").click()
+
             assert_no_native_interactive(page)
             assert not errors, f"Uncaught page errors: {errors}"
             browser.close()

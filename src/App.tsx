@@ -22,7 +22,10 @@ export function App() {
   const openViewer = useViewerStore((s) => s.openViewer);
 
   useEffect(() => {
-    void loadInitial();
+    const st = useLibraryStore.getState();
+    if (!st.loading && st.photos.length === 0) {
+      void loadInitial();
+    }
 
     if (!isTauriRuntime()) return;
     let active = true;

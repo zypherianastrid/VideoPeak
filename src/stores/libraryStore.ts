@@ -119,11 +119,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   loadInitial: async () => {
     set({ loading: true });
+    const photosPromise = get().refreshPhotos();
+    const metaPromise = get().refreshFoldersAndAlbums();
     try {
-      await Promise.all([get().refreshFoldersAndAlbums(), get().refreshPhotos()]);
+      await photosPromise;
     } finally {
       set({ loading: false });
     }
+    void metaPromise;
   },
 
   refreshFoldersAndAlbums: async () => {

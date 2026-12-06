@@ -82,9 +82,9 @@ export function FoldersView({ onOpenPhoto }: FoldersViewProps) {
       {folders.length === 0 ? (
         <div className={styles.emptyState} data-testid="folders-empty-state">
           <Icon name="folder" size={40} />
-          <div className={styles.emptyTitle}>Tidak ada folder</div>
+          <div className={styles.emptyTitle}>Tidak ada media</div>
           <div className={styles.emptyHint}>
-            Tambahkan folder sumber atau gunakan Deteksi Semua Foto PC untuk mengindeks foto.
+            Tambahkan folder sumber atau gunakan Deteksi Semua Foto PC untuk mengindeks media.
           </div>
         </div>
       ) : (

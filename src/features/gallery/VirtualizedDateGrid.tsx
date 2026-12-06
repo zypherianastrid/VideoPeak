@@ -329,7 +329,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     return (
       <div className={styles.emptyState}>
         <Icon name="grid" size={32} />
-        <div className={styles.groupTitle}>Belum ada foto yang cocok</div>
+        <div className={styles.groupTitle}>Tidak ada media</div>
         <div className={styles.groupCount}>
           Tambahkan folder sumber atau ubah filter pencarian Anda.
         </div>

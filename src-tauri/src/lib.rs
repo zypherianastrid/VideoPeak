@@ -142,45 +142,57 @@ pub fn run() {
             let db = LibraryDb::open(&db_path)?;
             let app_state = AppState::new(initial_args, db.clone(), cache_dir.clone());
 
-            // Start real-time filesystem watcher for indexed library folders
-            let app_handle = app.handle().clone();
-            let db_watch = db.clone();
-            if let Ok(mut watcher) = LibraryWatcher::new(move |evt| {
-                let db_inner = db_watch.clone();
-                let handle = app_handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let evt_clone = evt.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        for p in &evt_clone.paths {
-                            let path = Path::new(p);
-                            match evt_clone.kind {
-                                LibraryChangedKind::Removed => {
-                                    let _ = db_inner.remove_photo_by_path(path);
-                                }
-                                LibraryChangedKind::Created | LibraryChangedKind::Modified => {
-                                    if let Ok(Some(folder)) = db_inner.find_folder_for_path(path) {
-                                        if let Ok(meta) = metadata::extract_metadata(path) {
-                                            let _ =
-                                                db_inner.upsert_photo(folder.id, path, &meta, None);
+            // Register existing library folders in background so startup window & WebView never block
+            let watcher_for_bg = app_state.watcher.clone();
+            let db_for_watch_bg = db.clone();
+            let app_for_watch_bg = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let db_inner_cb = db_for_watch_bg.clone();
+                    let handle = app_for_watch_bg.clone();
+                    if let Ok(mut watcher) = LibraryWatcher::new(move |evt| {
+                        let db_inner = db_inner_cb.clone();
+                        let handle_emit = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let evt_clone = evt.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                for p in &evt_clone.paths {
+                                    let path = Path::new(p);
+                                    match evt_clone.kind {
+                                        LibraryChangedKind::Removed => {
+                                            let _ = db_inner.remove_photo_by_path(path);
+                                        }
+                                        LibraryChangedKind::Created
+                                        | LibraryChangedKind::Modified => {
+                                            if let Ok(Some(folder)) =
+                                                db_inner.find_folder_for_path(path)
+                                            {
+                                                if let Ok(meta) = metadata::extract_metadata(path) {
+                                                    let _ = db_inner.upsert_photo(
+                                                        folder.id, path, &meta, None,
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            })
+                            .await;
+                            let _ = handle_emit.emit("mediapeak://library-changed", evt);
+                        });
+                    }) {
+                        if let Ok(folders) = db_for_watch_bg.list_folders() {
+                            for f in folders {
+                                let _ = watcher.watch_with_mode(Path::new(&f.path), f.recursive);
                             }
                         }
-                    })
-                    .await;
-                    let _ = handle.emit("mediapeak://library-changed", evt);
-                });
-            }) {
-                if let Ok(folders) = db.list_folders() {
-                    for f in folders {
-                        let _ = watcher.watch_with_mode(Path::new(&f.path), f.recursive);
+                        if let Ok(mut guard) = watcher_for_bg.lock() {
+                            *guard = Some(watcher);
+                        }
                     }
-                }
-                if let Ok(mut guard) = app_state.watcher.lock() {
-                    *guard = Some(watcher);
-                }
-            }
+                })
+                .await;
+            });
 
             app.manage(app_state);
             theme::spawn_windows_accent_watcher(app.handle().clone());
