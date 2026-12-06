@@ -143,7 +143,6 @@
   text-align: center;
   color: var(--color-text-muted);
   padding: var(--space-8);
-  animation: pp-empty-in var(--duration-normal) var(--ease-standard);
 }
 
 .emptyTitle {

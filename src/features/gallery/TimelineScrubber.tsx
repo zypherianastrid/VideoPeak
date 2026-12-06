@@ -9,7 +9,9 @@ interface TimelineScrubberProps {
 }
 
 export function TimelineScrubber({ stops, activeGroupKey, onJumpToOffset }: TimelineScrubberProps) {
-  if (stops.length === 0) return null;
+  if (stops.length === 0) {
+    return <div className={styles.scrubber} aria-hidden="true" />;
+  }
 
   return (
     <div className={styles.scrubber} data-testid="gallery-scrubber" aria-label="Navigasi tanggal">

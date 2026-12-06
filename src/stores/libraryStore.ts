@@ -24,6 +24,7 @@ interface LibraryState {
   folders: readonly LibraryFolder[];
   albums: readonly AlbumItem[];
   loading: boolean;
+  switchingContext: boolean;
   indexProgress: IndexProgressEvent | null;
   pcScanProgress: PcScanProgressEvent | null;
   pcScanning: boolean;
@@ -47,11 +48,13 @@ interface LibraryState {
 
   loadInitial: () => Promise<void>;
   refreshPhotos: () => Promise<void>;
+  invalidateQueryCache: () => void;
   refreshFoldersAndAlbums: () => Promise<void>;
   setSearch: (search: string) => void;
   setSortBy: (sortBy: PhotoSortField) => void;
   toggleSortDir: () => void;
   setFavoritesOnly: (fav: boolean) => void;
+  syncNavContext: (favoritesOnly: boolean) => void;
   setMediaType: (mediaType: MediaTypeFilter) => void;
   setFilterExtensions: (exts: readonly string[]) => void;
   setFilterMinRating: (rating: number) => void;
@@ -88,6 +91,39 @@ interface LibraryState {
 }
 
 let searchDebounceTimer: number | null = null;
+let photoQuerySeq = 0;
+const photoQueryCache = new Map<string, { items: readonly PhotoItem[]; total: number }>();
+
+function getQueryCacheKey(
+  s: Pick<
+    LibraryState,
+    | "favoritesOnly"
+    | "selectedFolderId"
+    | "selectedAlbumId"
+    | "search"
+    | "sortBy"
+    | "sortDir"
+    | "mediaType"
+    | "filterExtensions"
+    | "filterMinRating"
+    | "collectionLimit"
+  >,
+): string {
+  const isCollectionTab =
+    s.selectedFolderId === null && s.selectedAlbumId === null && !s.favoritesOnly;
+  return JSON.stringify({
+    f: s.favoritesOnly,
+    fid: s.selectedFolderId,
+    aid: s.selectedAlbumId,
+    q: s.search.trim(),
+    sb: s.sortBy,
+    sd: s.sortDir,
+    mt: s.mediaType,
+    ext: s.filterExtensions,
+    mr: s.filterMinRating,
+    lim: isCollectionTab ? s.collectionLimit : 50_000,
+  });
+}
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   photos: [],
@@ -96,6 +132,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   folders: [],
   albums: [],
   loading: false,
+  switchingContext: false,
   indexProgress: null,
   pcScanProgress: null,
   pcScanning: false,
@@ -137,8 +174,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ folders, albums });
   },
 
+  invalidateQueryCache: () => {
+    photoQueryCache.clear();
+  },
+
   refreshPhotos: async () => {
+    const seq = ++photoQuerySeq;
     const s = get();
+    const cacheKey = getQueryCacheKey(s);
     const isCollectionTab =
       s.selectedFolderId === null && s.selectedAlbumId === null && !s.favoritesOnly;
 
@@ -166,7 +209,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       limit: isCollectionTab ? s.collectionLimit : 50_000,
       offset: 0,
     });
-    set({ photos: res.items, total: res.total });
+    if (seq !== photoQuerySeq) return;
+    photoQueryCache.set(cacheKey, { items: res.items, total: res.total });
+    set({ photos: res.items, total: res.total, switchingContext: false });
   },
 
   setMediaType: (mediaType) => {
@@ -199,7 +244,62 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   setFavoritesOnly: (favoritesOnly) => {
-    set({ favoritesOnly });
+    const cur = get();
+    if (cur.favoritesOnly === favoritesOnly) return;
+    const nextState = { ...cur, favoritesOnly };
+    const cached = photoQueryCache.get(getQueryCacheKey(nextState));
+    if (cached) {
+      set({
+        favoritesOnly,
+        photos: cached.items,
+        total: cached.total,
+        switchingContext: false,
+      });
+    } else {
+      set({ favoritesOnly, photos: [], total: 0, switchingContext: true });
+    }
+    void get().refreshPhotos();
+  },
+
+  syncNavContext: (favoritesOnly) => {
+    const cur = get();
+    if (
+      cur.favoritesOnly === favoritesOnly &&
+      cur.selectedFolderId === null &&
+      cur.selectedAlbumId === null
+    ) {
+      return;
+    }
+    const nextState = {
+      ...cur,
+      favoritesOnly,
+      selectedFolderId: null,
+      selectedAlbumId: null,
+    };
+    const cached = photoQueryCache.get(getQueryCacheKey(nextState));
+    if (cached) {
+      set({
+        favoritesOnly,
+        selectedFolderId: null,
+        selectedAlbumId: null,
+        selectedIds: [],
+        anchorId: null,
+        photos: cached.items,
+        total: cached.total,
+        switchingContext: false,
+      });
+    } else {
+      set({
+        favoritesOnly,
+        selectedFolderId: null,
+        selectedAlbumId: null,
+        selectedIds: [],
+        anchorId: null,
+        photos: [],
+        total: 0,
+        switchingContext: true,
+      });
+    }
     void get().refreshPhotos();
   },
 
@@ -214,12 +314,56 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   setSelectedFolderId: (selectedFolderId) => {
-    set({ selectedFolderId, selectedIds: [], anchorId: null });
+    const cur = get();
+    if (cur.selectedFolderId === selectedFolderId) return;
+    const nextState = { ...cur, selectedFolderId };
+    const cached = photoQueryCache.get(getQueryCacheKey(nextState));
+    if (cached) {
+      set({
+        selectedFolderId,
+        selectedIds: [],
+        anchorId: null,
+        photos: cached.items,
+        total: cached.total,
+        switchingContext: false,
+      });
+    } else {
+      set({
+        selectedFolderId,
+        selectedIds: [],
+        anchorId: null,
+        photos: [],
+        total: 0,
+        switchingContext: true,
+      });
+    }
     void get().refreshPhotos();
   },
 
   setSelectedAlbumId: (selectedAlbumId) => {
-    set({ selectedAlbumId, selectedIds: [], anchorId: null });
+    const cur = get();
+    if (cur.selectedAlbumId === selectedAlbumId) return;
+    const nextState = { ...cur, selectedAlbumId };
+    const cached = photoQueryCache.get(getQueryCacheKey(nextState));
+    if (cached) {
+      set({
+        selectedAlbumId,
+        selectedIds: [],
+        anchorId: null,
+        photos: cached.items,
+        total: cached.total,
+        switchingContext: false,
+      });
+    } else {
+      set({
+        selectedAlbumId,
+        selectedIds: [],
+        anchorId: null,
+        photos: [],
+        total: 0,
+        switchingContext: true,
+      });
+    }
     void get().refreshPhotos();
   },
 
@@ -233,6 +377,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ pcScanning: true });
     try {
       const summary = await libraryAdapter.scanAllPcPhotos();
+      photoQueryCache.clear();
       set({
         selectedFolderId: null,
         selectedAlbumId: null,
@@ -269,12 +414,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   addFolder: async (path) => {
     const folder = await libraryAdapter.addFolder(path);
     await libraryAdapter.scanLibrary(folder.id);
+    photoQueryCache.clear();
     await Promise.all([get().refreshFoldersAndAlbums(), get().refreshPhotos()]);
     return folder;
   },
 
   removeFolder: async (folderId) => {
     await libraryAdapter.removeFolder(folderId);
+    photoQueryCache.clear();
     if (get().selectedFolderId === folderId) {
       set({ selectedFolderId: null });
     }
@@ -283,12 +430,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   togglePhotoFavorite: async (photoId, favorite) => {
     await libraryAdapter.toggleFavorite(photoId, favorite);
+    photoQueryCache.clear();
     await get().refreshPhotos();
   },
 
   bulkSetFavorite: async (favorite) => {
     const ids = get().selectedIds;
     await Promise.all(ids.map((id) => libraryAdapter.toggleFavorite(id, favorite)));
+    photoQueryCache.clear();
     await get().refreshPhotos();
   },
 
@@ -320,6 +469,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const ids = get().selectedIds;
     if (ids.length === 0) return;
     await libraryAdapter.addToAlbum(albumId, ids);
+    photoQueryCache.clear();
     await get().refreshFoldersAndAlbums();
   },
 
@@ -327,6 +477,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const ids = get().selectedIds;
     if (ids.length === 0) return 0;
     const count = await libraryAdapter.batchRename(ids, prefix);
+    photoQueryCache.clear();
     await get().refreshPhotos();
     return count;
   },
@@ -335,6 +486,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const ids = get().selectedIds;
     if (ids.length === 0) return 0;
     const count = await libraryAdapter.deletePhotos(ids);
+    photoQueryCache.clear();
     set({ selectedIds: [], anchorId: null });
     await Promise.all([get().refreshFoldersAndAlbums(), get().refreshPhotos()]);
     return count;

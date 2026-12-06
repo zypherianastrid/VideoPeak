@@ -155,30 +155,52 @@ pub fn run() {
                         let handle_emit = handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let evt_clone = evt.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
+                            let changed = tokio::task::spawn_blocking(move || {
+                                let mut any_changed = false;
                                 for p in &evt_clone.paths {
                                     let path = Path::new(p);
-                                    match evt_clone.kind {
-                                        LibraryChangedKind::Removed => {
-                                            let _ = db_inner.remove_photo_by_path(path);
+                                    if evt_clone.kind == LibraryChangedKind::Removed
+                                        || !path.exists()
+                                    {
+                                        let mut removed =
+                                            db_inner.remove_photo_by_path(path).unwrap_or(0);
+                                        if removed == 0 {
+                                            removed =
+                                                db_inner.remove_photos_in_dir(path).unwrap_or(0);
                                         }
-                                        LibraryChangedKind::Created
-                                        | LibraryChangedKind::Modified => {
-                                            if let Ok(Some(folder)) =
-                                                db_inner.find_folder_for_path(path)
+                                        if removed > 0 {
+                                            any_changed = true;
+                                        }
+                                    } else {
+                                        let canonical = std::fs::canonicalize(path)
+                                            .unwrap_or_else(|_| path.to_path_buf());
+                                        if let Ok(Some(folder)) =
+                                            db_inner.find_folder_for_path(&canonical)
+                                        {
+                                            if let Ok(meta) = metadata::extract_metadata(&canonical)
                                             {
-                                                if let Ok(meta) = metadata::extract_metadata(path) {
-                                                    let _ = db_inner.upsert_photo(
-                                                        folder.id, path, &meta, None,
-                                                    );
+                                                if db_inner
+                                                    .upsert_photo(
+                                                        folder.id,
+                                                        &canonical,
+                                                        &meta,
+                                                        None,
+                                                    )
+                                                    .is_ok()
+                                                {
+                                                    any_changed = true;
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                any_changed
                             })
-                            .await;
-                            let _ = handle_emit.emit("mediapeak://library-changed", evt);
+                            .await
+                            .unwrap_or(false);
+                            if changed {
+                                let _ = handle_emit.emit("mediapeak://library-changed", evt);
+                            }
                         });
                     }) {
                         if let Ok(folders) = db_for_watch_bg.list_folders() {
@@ -188,6 +210,19 @@ pub fn run() {
                         }
                         if let Ok(mut guard) = watcher_for_bg.lock() {
                             *guard = Some(watcher);
+                        }
+                    }
+
+                    // Prune any files that were deleted on disk while MediaPeak was closed
+                    if let Ok(removed) = db_for_watch_bg.prune_missing_photos() {
+                        if removed > 0 {
+                            let _ = app_for_watch_bg.emit(
+                                "mediapeak://library-changed",
+                                library::watcher::LibraryChangedEvent {
+                                    kind: LibraryChangedKind::Removed,
+                                    paths: Vec::new(),
+                                },
+                            );
                         }
                     }
                 })

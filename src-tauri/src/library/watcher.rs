@@ -37,6 +37,12 @@ impl LibraryWatcher {
                 if let Ok(event) = res {
                     let kind = match event.kind {
                         EventKind::Create(_) => Some(LibraryChangedKind::Created),
+                        EventKind::Modify(notify::event::ModifyKind::Name(
+                            notify::event::RenameMode::From,
+                        )) => Some(LibraryChangedKind::Removed),
+                        EventKind::Modify(notify::event::ModifyKind::Name(
+                            notify::event::RenameMode::To,
+                        )) => Some(LibraryChangedKind::Created),
                         EventKind::Modify(_) => Some(LibraryChangedKind::Modified),
                         EventKind::Remove(_) => Some(LibraryChangedKind::Removed),
                         _ => None,
@@ -45,7 +51,10 @@ impl LibraryWatcher {
                         let paths: Vec<String> = event
                             .paths
                             .into_iter()
-                            .filter(|p| is_supported_media(p))
+                            .filter(|p| {
+                                is_supported_media(p)
+                                    || (kind != LibraryChangedKind::Created && !p.exists())
+                            })
                             .map(|p| p.to_string_lossy().to_string())
                             .collect();
                         if !paths.is_empty() {

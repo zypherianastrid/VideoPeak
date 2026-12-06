@@ -7,7 +7,7 @@
 
   <p>
     <a href="https://github.com/zypherianastrid/VideoPeak/releases">
-      <img src="https://img.shields.io/badge/version-0.2.0-2563eb.svg?style=for-the-badge" alt="Version 0.2.0" />
+      <img src="https://img.shields.io/badge/version-0.2.1-2563eb.svg?style=for-the-badge" alt="Version 0.2.1" />
     </a>
     <a href="https://github.com/zypherianastrid/VideoPeak/releases">
       <img src="https://img.shields.io/badge/platform-Windows%20x64-0ea5e9.svg?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows x64" />
@@ -28,7 +28,7 @@
 
   <p>
     <a href="https://github.com/zypherianastrid/VideoPeak/releases/latest">
-      <strong>Download Installer: MediaPeak_0.2.0_x64-setup.exe</strong>
+      <strong>Download Installer: MediaPeak_0.2.1_x64-setup.exe</strong>
     </a>
     &nbsp;|&nbsp;
     <a href="https://github.com/zypherianastrid/VideoPeak/releases">
@@ -37,7 +37,7 @@
   </p>
 </div>
 
-> **Download Installer:** Grab [`MediaPeak_0.2.0_x64-setup.exe`](https://github.com/zypherianastrid/VideoPeak/releases/latest) (NSIS 64-bit Setup with MediaPeak icon & automatic Windows image + video file associations) or `MediaPeak_0.2.0_x64_en-US.msi` from **[GitHub Releases](https://github.com/zypherianastrid/VideoPeak/releases)**.
+> **Download Installer:** Grab [`MediaPeak_0.2.1_x64-setup.exe`](https://github.com/zypherianastrid/VideoPeak/releases/latest) (NSIS 64-bit Setup with MediaPeak icon & automatic Windows image + video file associations) or `MediaPeak_0.2.1_x64_en-US.msi` from **[GitHub Releases](https://github.com/zypherianastrid/VideoPeak/releases)**.
 
 ---
 
@@ -121,6 +121,7 @@ Scan the entire PC or manage individual folders, switch Light / Dark / System th
   - Smooth zoom state machine, transparent asset rendering, slideshow playback (`fade` / `slide`), lossless orientation saving, copy to clipboard, set as Windows desktop wallpaper, print, and export.
 - **High-Performance Virtualized Library:**
   - Smooth rendering for thousands of photos and videos via row-virtualized date grouping, `Semua / Foto / Video` quick filter, and native disk thumbnail caching.
+  - Real-time NTFS file & folder watcher plus automatic startup pruning so files/folders deleted on disk are immediately removed from MediaPeak.
   - Registered Windows file associations via NSIS for **18 image formats** + **15 video formats**.
 - **Production-Ready Non-Destructive Photo Editor:**
   - **Potong (Crop & Transform):** Preset & custom aspect ratios, live straighten with auto-zoom, rotate, flip.
@@ -195,5 +196,5 @@ npm run tauri build
 ```
 
 Outputs are generated under:
-- `src-tauri/target/release/bundle/nsis/MediaPeak_0.2.0_x64-setup.exe` (NSIS Setup 64-bit)
-- `src-tauri/target/release/bundle/msi/MediaPeak_0.2.0_x64_en-US.msi` (MSI 64-bit)
+- `src-tauri/target/release/bundle/nsis/MediaPeak_0.2.1_x64-setup.exe` (NSIS Setup 64-bit)
+- `src-tauri/target/release/bundle/msi/MediaPeak_0.2.1_x64_en-US.msi` (MSI 64-bit)

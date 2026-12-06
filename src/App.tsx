@@ -104,6 +104,7 @@ export function App() {
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
         if (!active) return;
+        useLibraryStore.getState().invalidateQueryCache();
         void refreshFoldersAndAlbums();
         void refreshPhotos();
       }, 220);

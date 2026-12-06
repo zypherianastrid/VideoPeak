@@ -134,6 +134,17 @@ fn escape_like_pattern(raw: &str) -> String {
         .replace('_', "\\_")
 }
 
+fn windows_path_variants(path: &Path) -> (String, String) {
+    let raw = path.to_string_lossy().to_string();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        (stripped.to_string(), raw)
+    } else if raw.len() >= 2 && raw.as_bytes()[1] == b':' {
+        (raw.clone(), format!(r"\\?\{raw}"))
+    } else {
+        (raw.clone(), raw)
+    }
+}
+
 #[derive(Clone)]
 pub struct LibraryDb {
     conn: Arc<Mutex<Connection>>,
@@ -617,12 +628,56 @@ impl LibraryDb {
     }
 
     pub fn remove_photo_by_path(&self, path: &Path) -> AppResult<usize> {
+        let (plain, unc) = windows_path_variants(path);
         let conn = self.lock()?;
         let affected = conn.execute(
-            "DELETE FROM photos WHERE path = ?1",
-            params![path.to_string_lossy().to_string()],
+            "DELETE FROM photos WHERE path COLLATE NOCASE = ?1 OR path COLLATE NOCASE = ?2",
+            params![plain, unc],
         )?;
         Ok(affected)
+    }
+
+    pub fn remove_photos_in_dir(&self, dir: &Path) -> AppResult<usize> {
+        let (plain, unc) = windows_path_variants(dir);
+        let sep = std::path::MAIN_SEPARATOR;
+        let plain_prefix = format!(
+            "{}%",
+            escape_like_pattern(&format!("{}{}", plain.trim_end_matches(['\\', '/']), sep))
+        );
+        let unc_prefix = format!(
+            "{}%",
+            escape_like_pattern(&format!("{}{}", unc.trim_end_matches(['\\', '/']), sep))
+        );
+        let conn = self.lock()?;
+        let affected = conn.execute(
+            "DELETE FROM photos WHERE path COLLATE NOCASE LIKE ?1 ESCAPE '\\' OR path COLLATE NOCASE LIKE ?2 ESCAPE '\\'",
+            params![plain_prefix, unc_prefix],
+        )?;
+        Ok(affected)
+    }
+
+    /// Removes indexed photos whose original files no longer exist on disk,
+    /// skipping folders whose root directory is currently unreachable (e.g. unplugged drive).
+    pub fn prune_missing_photos(&self) -> AppResult<usize> {
+        let folders = self.list_folders()?;
+        let mut stale_ids: Vec<i64> = Vec::new();
+
+        for folder in folders {
+            if !Path::new(&folder.path).exists() {
+                continue;
+            }
+            let sync_map = self.list_sync_info_for_folder(folder.id)?;
+            for (path_str, info) in sync_map {
+                if !Path::new(&path_str).exists() {
+                    stale_ids.push(info.id);
+                }
+            }
+        }
+
+        if stale_ids.is_empty() {
+            return Ok(0);
+        }
+        self.delete_photos_by_ids(&stale_ids)
     }
 
     pub fn list_paths_for_folder(&self, folder_id: i64) -> AppResult<Vec<String>> {
@@ -1053,5 +1108,78 @@ impl LibraryDb {
         }
         tx.commit()?;
         Ok(removed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::ExtractedMetadata;
+
+    fn dummy_meta() -> ExtractedMetadata {
+        ExtractedMetadata {
+            width: 100,
+            height: 100,
+            orientation: 1,
+            taken_at: 1000,
+            modified_at: 1000,
+            size_bytes: 123,
+            camera_make: None,
+            camera_model: None,
+            lens_model: None,
+            iso: None,
+            aperture: None,
+            shutter_speed: None,
+            focal_length: None,
+            gps_lat: None,
+            gps_lng: None,
+        }
+    }
+
+    #[test]
+    fn remove_photo_by_path_matches_unc_and_plain_variants() {
+        let dir = std::env::temp_dir().join(format!("mediapeak_test_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = LibraryDb::open(&dir.join("test.db")).unwrap();
+        let folder = db.add_folder(&dir).unwrap();
+
+        let photo_path = PathBuf::from(r"\\?\C:\FakePictures\photo.jpg");
+        db.upsert_photo(folder.id, &photo_path, &dummy_meta(), None).unwrap();
+
+        let plain_path = PathBuf::from(r"C:\fakepictures\photo.jpg");
+        let removed = db.remove_photo_by_path(&plain_path).unwrap();
+        assert_eq!(removed, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_photos_in_dir_and_prune_missing_photos_work() {
+        let dir = std::env::temp_dir().join(format!("mediapeak_prune_{}", now_ms()));
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let existing_file = dir.join("keep.jpg");
+        let missing_file = dir.join("gone.jpg");
+        let sub_file = sub.join("nested.jpg");
+        std::fs::write(&existing_file, b"ok").unwrap();
+
+        let db = LibraryDb::open(&dir.join("test.db")).unwrap();
+        let folder = db.add_folder(&dir).unwrap();
+
+        let can_keep = std::fs::canonicalize(&existing_file).unwrap();
+        db.upsert_photo(folder.id, &can_keep, &dummy_meta(), None).unwrap();
+        db.upsert_photo(folder.id, &missing_file, &dummy_meta(), None).unwrap();
+        db.upsert_photo(folder.id, &sub_file, &dummy_meta(), None).unwrap();
+
+        let dir_removed = db.remove_photos_in_dir(&sub).unwrap();
+        assert_eq!(dir_removed, 1);
+
+        let pruned = db.prune_missing_photos().unwrap();
+        assert_eq!(pruned, 1);
+
+        let remaining = db.list_paths_for_folder(folder.id).unwrap();
+        assert_eq!(remaining.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,7 +4,6 @@
   min-width: 0;
   display: flex;
   overflow: hidden;
-  animation: pp-settings-in var(--duration-normal) var(--ease-standard);
 }
 
 .subnav {

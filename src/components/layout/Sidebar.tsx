@@ -1,6 +1,7 @@
 import { useCallback, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../ui";
 import { useTranslation } from "../../i18n/useTranslation";
+import { useLibraryStore } from "../../stores/libraryStore";
 import { useThemeStore, type NavSection } from "../../stores/themeStore";
 import styles from "./Sidebar.module.css";
 
@@ -39,6 +40,17 @@ export function Sidebar() {
   const { t } = useTranslation();
   const activeNav = useThemeStore((s) => s.activeNav);
   const setActiveNav = useThemeStore((s) => s.setActiveNav);
+  const syncNavContext = useLibraryStore((s) => s.syncNavContext);
+
+  const selectNav = useCallback(
+    (id: NavSection) => {
+      if (id === "collection" || id === "favorites") {
+        syncNavContext(id === "favorites");
+      }
+      setActiveNav(id);
+    },
+    [setActiveNav, syncNavContext],
+  );
 
   const labelFor: Record<NavSection, string> = {
     collection: t.nav.collection,
@@ -53,7 +65,7 @@ export function Sidebar() {
     (e: KeyboardEvent<HTMLDivElement>, id: NavSection) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        setActiveNav(id);
+        selectNav(id);
         return;
       }
 
@@ -63,7 +75,7 @@ export function Sidebar() {
         const delta = e.key === "ArrowDown" ? 1 : -1;
         const nextId = ALL_NAV_IDS[(idx + delta + ALL_NAV_IDS.length) % ALL_NAV_IDS.length];
         if (nextId) {
-          setActiveNav(nextId);
+          selectNav(nextId);
           const nextEl = document.querySelector<HTMLDivElement>(
             `[data-testid="nav-item-${nextId}"]`,
           );
@@ -71,7 +83,7 @@ export function Sidebar() {
         }
       }
     },
-    [setActiveNav],
+    [selectNav],
   );
 
   const renderItem = (item: NavItemDef, extraClass?: string) => {
@@ -86,7 +98,7 @@ export function Sidebar() {
         aria-label={label}
         data-testid={`nav-item-${item.id}`}
         className={`${styles.navItem} ${isActive ? styles.navItemActive : ""} ${extraClass ?? ""}`}
-        onClick={() => setActiveNav(item.id)}
+        onClick={() => selectNav(item.id)}
         onKeyDown={(e) => handleKeyDown(e, item.id)}
       >
         {item.icon}

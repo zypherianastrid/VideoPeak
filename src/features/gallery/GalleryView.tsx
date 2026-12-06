@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openDialog } from "../../lib/ipc/dialog";
 import {
   Badge,
@@ -78,6 +78,7 @@ export function GalleryView({
 
   const photos = useLibraryStore((s) => s.photos);
   const total = useLibraryStore((s) => s.total);
+  const switchingContext = useLibraryStore((s) => s.switchingContext);
   const selectedFolderId = useLibraryStore((s) => s.selectedFolderId);
   const selectedAlbumId = useLibraryStore((s) => s.selectedAlbumId);
   const search = useLibraryStore((s) => s.search);
@@ -130,11 +131,8 @@ export function GalleryView({
   const [batchEditOpen, setBatchEditOpen] = useState(false);
   const openCompare = useSettingsStore((s) => s.openCompare);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setFavoritesOnly(favoritesMode);
-    return () => {
-      if (favoritesMode) setFavoritesOnly(false);
-    };
   }, [favoritesMode, setFavoritesOnly]);
 
   // Global gallery keyboard shortcuts: Ctrl+F (search), Ctrl+A (select all), Escape (clear selection)
@@ -504,6 +502,7 @@ export function GalleryView({
 
         <VirtualizedDateGrid
           photos={photos}
+          loading={switchingContext}
           {...(isCollectionTab
             ? { totalCount: total, onLoadMore: () => void loadMoreCollection() }
             : {})}

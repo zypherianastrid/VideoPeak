@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,6 +30,7 @@ import styles from "./VirtualizedDateGrid.module.css";
 
 interface VirtualizedDateGridProps {
   photos: readonly PhotoItem[];
+  loading?: boolean;
   totalCount?: number;
   selectedIds: readonly number[];
   thumbSize: number;
@@ -58,6 +60,7 @@ interface MarqueeBox {
 
 export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   photos,
+  loading = false,
   totalCount,
   selectedIds,
   thumbSize,
@@ -106,19 +109,21 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     setPressingPhotoId(null);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const measure = () => {
-      setViewportWidth(el.clientWidth);
-      setViewportHeight(el.clientHeight);
+      const nextW = el.clientWidth;
+      const nextH = el.clientHeight;
+      if (nextW > 0) setViewportWidth((prev) => (prev === nextW ? prev : nextW));
+      if (nextH > 0) setViewportHeight((prev) => (prev === nextH ? prev : nextH));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [scrollContainerRef]);
+  }, [scrollContainerRef, photos.length]);
 
   useEffect(() => {
     return () => {
@@ -152,7 +157,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     [layout.rows, scrollTop, groups],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!stickyGroup) return;
     const prev = lastSyncedScrubberRef.current;
     if (prev && prev.groupKey === stickyGroup.groupKey && prev.stops === layout.scrubberStops) {
@@ -326,8 +331,11 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   ]);
 
   if (photos.length === 0) {
+    if (loading) {
+      return <div ref={scrollContainerRef} className={styles.container} />;
+    }
     return (
-      <div className={styles.emptyState}>
+      <div ref={scrollContainerRef} className={styles.emptyState}>
         <Icon name="grid" size={32} />
         <div className={styles.groupTitle}>Tidak ada media</div>
         <div className={styles.groupCount}>

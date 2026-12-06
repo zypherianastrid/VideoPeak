@@ -33,7 +33,7 @@
 }
 
 .viewFade {
-  animation: photopeak-fade-in var(--duration-normal) var(--ease-standard);
+  min-height: 0;
 }
 
 .headerRow {

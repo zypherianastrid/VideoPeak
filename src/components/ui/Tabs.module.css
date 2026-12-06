@@ -46,7 +46,7 @@
 }
 
 .panel {
-  animation: pp-tab-in var(--duration-fast) var(--ease-standard);
+  min-height: 0;
 }
 
 .segmented {

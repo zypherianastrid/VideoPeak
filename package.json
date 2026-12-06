@@ -1,7 +1,7 @@
 {
   "name": "mediapeak",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Fast, lightweight media viewer, video player and non-destructive photo editor for Windows",
   "type": "module",
   "scripts": {

@@ -402,7 +402,7 @@ export function SettingsView() {
               <div className={styles.aboutCard}>
                 <MediaPeakWordmark height={40} />
                 <div data-testid="settings-about-version">
-                  <strong>MediaPeak v0.2.0</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
+                  <strong>MediaPeak v0.2.1</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
                 </div>
                 <div className={styles.hint}>
                   Penampil foto, pemutar video mode lanjutan &amp; editor non-destruktif yang cepat,
