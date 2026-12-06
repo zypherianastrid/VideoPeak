@@ -199,6 +199,20 @@ def run_tests() -> None:
             page.keyboard.press("u")
             assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "false"
 
+            # Test Fullscreen layout: player fills viewport & bottom controls stay inside viewport
+            page.get_by_test_id("video-fullscreen-btn").click()
+            page.wait_for_timeout(150)
+            vp_h = page.viewport_size["height"]
+            player_box = page.get_by_test_id("video-player").bounding_box()
+            dock_box = page.get_by_test_id("video-play-btn").bounding_box()
+            assert player_box is not None and abs(player_box["height"] - vp_h) <= 1, (
+                f"Expected fullscreen video-player height {vp_h}, got {player_box}"
+            )
+            assert dock_box is not None and dock_box["y"] + dock_box["height"] <= vp_h, (
+                f"Bottom video controls clipped outside viewport {vp_h}: {dock_box}"
+            )
+            page.get_by_test_id("video-fullscreen-btn").click()
+
             assert_no_native_interactive(page)
             assert not errors, f"Uncaught page errors: {errors}"
             browser.close()

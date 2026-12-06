@@ -563,7 +563,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
     const canNext = activeIdx >= 0 && activeIdx < photos.length - 1;
     return (
       <div className={cx(styles.viewer, fullscreen && styles.fullscreen)} data-testid="viewer-view">
-        <div className={styles.bodyRow} style={{ width: "100%", height: "100%" }}>
+        <div className={styles.body}>
           <div className={styles.stageCol}>
             <VideoPlayer
               photo={activePhoto}
