@@ -4,7 +4,6 @@ import { Button, Icon, Slider } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
 import { save as saveDialog } from "../../lib/ipc/dialog";
 import type { PhotoItem } from "../../lib/ipc/library";
-import { makeVideoPosterDataUri } from "../../lib/ipc/mediaTypes";
 import { isTauriRuntime } from "../../lib/ipc/window";
 import { useToastStore } from "../../stores/toastStore";
 import { formatBytes, formatShortDate } from "./formatters";
@@ -99,7 +98,6 @@ export function VideoPlayer({
   const [autoUiHidden, setAutoUiHidden] = useState(false);
   const idleTimerRef = useRef<number | null>(null);
 
-  const poster = makeVideoPosterDataUri(photo.extension);
   const uiHidden = hideUiLocked || (playing && !advancedMode && !speedMenuOpen && autoUiHidden);
 
   const scheduleAutoHide = useCallback(() => {
@@ -412,6 +410,9 @@ export function VideoPlayer({
       } else if (e.key.toLowerCase() === "h") {
         e.preventDefault();
         setFlipH((f) => !f);
+      } else if (e.key === "F11" || e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        onToggleFullscreen();
       } else if (e.key === "[") {
         e.preventDefault();
         setAbPoint("a", videoRef.current?.currentTime ?? 0);
@@ -426,6 +427,7 @@ export function VideoPlayer({
     advancedMode,
     hideUiLocked,
     onBack,
+    onToggleFullscreen,
     seekTo,
     setAbPoint,
     speedMenuOpen,
@@ -470,7 +472,6 @@ export function VideoPlayer({
             data-testid="video-element"
             src={src}
             crossOrigin="anonymous"
-            poster={poster}
             controls={false}
             playsInline
             preload="metadata"
@@ -487,6 +488,9 @@ export function VideoPlayer({
               setDuration(Number.isFinite(v.duration) ? v.duration : 0);
               if (v.videoWidth > 0 && v.videoHeight > 0) {
                 setVideoSize({ width: v.videoWidth, height: v.videoHeight });
+              }
+              if (v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.2) {
+                v.currentTime = 0.1;
               }
             }}
             onTimeUpdate={(e) => {

@@ -148,14 +148,6 @@ fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn build_video_poster_svg(ext: &str) -> Vec<u8> {
-    let label = ext.to_ascii_uppercase();
-    format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 240'><defs><linearGradient id='v' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#1A2438'/><stop offset='1' stop-color='#2B4162'/></linearGradient></defs><rect width='320' height='240' fill='url(#v)'/><circle cx='160' cy='110' r='34' fill='rgba(255,255,255,0.16)' stroke='rgba(255,255,255,0.65)' stroke-width='3'/><polygon points='150,94 182,110 150,126' fill='#FFFFFF'/><text x='160' y='182' text-anchor='middle' font-family='Segoe UI,Arial,sans-serif' font-size='18' font-weight='600' fill='rgba(255,255,255,0.85)'>{label}</text></svg>"
-    )
-    .into_bytes()
-}
-
 pub fn resolve_protocol_response_with_range(
     db: &LibraryDb,
     cache_dir: &Path,
@@ -168,24 +160,10 @@ pub fn resolve_protocol_response_with_range(
     match route {
         ProtocolRoute::Thumb(photo_id) => {
             let record = db.get_photo_path_record(photo_id)?;
-            if is_supported_video(&record.path) {
-                let ext = record
-                    .path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("VIDEO");
-                let bytes = build_video_poster_svg(ext);
-                let total_size = bytes.len() as u64;
-                return Ok(ProtocolRangePayload {
-                    status: 200,
-                    mime_type: "image/svg+xml",
-                    bytes,
-                    content_range: None,
-                    total_size,
-                });
-            }
             let thumb_path = match record.thumb_path {
-                Some(ref existing) if existing.exists() => existing.clone(),
+                Some(ref existing) if existing.exists() && !is_supported_video(existing) => {
+                    existing.clone()
+                }
                 _ => {
                     let generated = get_or_create_thumbnail(
                         &record.path,
@@ -193,10 +171,17 @@ pub fn resolve_protocol_response_with_range(
                         cache_dir,
                         DEFAULT_THUMB_MAX_EDGE,
                     )?;
-                    let _ = db.update_thumb_path(photo_id, &generated);
+                    if !is_supported_video(&generated) {
+                        let _ = db.update_thumb_path(photo_id, &generated);
+                    }
                     generated
                 }
             };
+            if is_supported_video(&thumb_path) {
+                return Err(AppError::NotFound(
+                    "Video thumbnail unavailable".to_string(),
+                ));
+            }
             let bytes = fs::read(&thumb_path)?;
             let total_size = bytes.len() as u64;
             let mime_type =

@@ -211,6 +211,12 @@ def run_tests() -> None:
             assert dock_box is not None and dock_box["y"] + dock_box["height"] <= vp_h, (
                 f"Bottom video controls clipped outside viewport {vp_h}: {dock_box}"
             )
+            page.keyboard.press("F11")
+            page.wait_for_timeout(150)
+            assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "false"
+            page.keyboard.press("F11")
+            page.wait_for_timeout(150)
+            assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "true"
             page.get_by_test_id("video-fullscreen-btn").click()
 
             assert_no_native_interactive(page)
