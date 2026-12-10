@@ -1,0 +1,321 @@
+.popover {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: #141416;
+  border: 1px solid rgba(237, 237, 237, 0.1);
+  color: #ededed;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  z-index: 28;
+  transition:
+    width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  --color-text-primary: #ededed;
+  --color-text-secondary: #c4c4c9;
+  --color-text-muted: #a1a1a6;
+  --color-bg-track: rgba(237, 237, 237, 0.16);
+  --color-thumb-knob: #ededed;
+  --color-accent: #4c8dff;
+  --color-accent-subtle: rgba(76, 141, 255, 0.18);
+  --color-border-subtle: rgba(237, 237, 237, 0.1);
+  --color-border-strong: rgba(237, 237, 237, 0.24);
+}
+
+.popoverWide {
+  width: 496px;
+  max-width: calc(100vw - 32px);
+}
+
+.tabHeader {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  height: 40px;
+  padding: 0 16px;
+  background: #19191c;
+  border-bottom: 1px solid rgba(237, 237, 237, 0.08);
+}
+
+.tabGroup {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.tabBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #85858b;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition:
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tabBtn:hover {
+  color: #c4c4c9;
+}
+
+.tabBtnActive,
+.tabBtnActive:hover {
+  color: #ededed;
+  border-bottom-color: #ededed;
+}
+
+.resetBtn {
+  align-self: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: #a1a1a6;
+  cursor: pointer;
+  transition:
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.resetBtn:hover {
+  background: rgba(237, 237, 237, 0.08);
+  color: #ededed;
+}
+
+.tracksBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+
+.trackList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.trackItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #a1a1a6;
+  cursor: pointer;
+  transition:
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.trackItem:hover {
+  background: rgba(237, 237, 237, 0.06);
+  color: #ededed;
+}
+
+.trackItemActive,
+.trackItemActive:hover {
+  background: #242428;
+  color: #ededed;
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.trackLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trackBadge {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #85858b;
+  flex-shrink: 0;
+}
+
+.loadFileBtn {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(237, 237, 237, 0.12);
+  font-size: 12px;
+  font-weight: 500;
+  color: #ededed;
+  background: #1b1b1e;
+  cursor: pointer;
+  transition:
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.loadFileBtn:hover {
+  background: #242428;
+  border-color: rgba(237, 237, 237, 0.22);
+}
+
+.dividerBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(237, 237, 237, 0.08);
+}
+
+.previewPinned {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #0e0e10;
+  border-bottom: 1px solid rgba(237, 237, 237, 0.08);
+}
+
+.previewBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 60px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 30% 40%, #27272c 0%, #151518 70%, #101012 100%);
+  border: 1px solid rgba(237, 237, 237, 0.08);
+  overflow: hidden;
+}
+
+.previewText {
+  padding: 3px 10px;
+  max-width: 100%;
+  white-space: pre-line;
+}
+
+.studioGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 16px;
+  row-gap: 12px;
+  padding: 14px 16px 16px;
+  align-items: start;
+}
+
+.fullSpanRow {
+  grid-column: 1 / -1;
+}
+
+.controlGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rowBetween {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: #ededed;
+}
+
+.fieldValue {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #a1a1a6;
+}
+
+.segmentTrack {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #1b1b1e;
+  border: 1px solid rgba(237, 237, 237, 0.06);
+}
+
+.segmentBtn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 500;
+  color: #a1a1a6;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.segmentBtn:hover {
+  color: #ededed;
+}
+
+.segmentBtnActive,
+.segmentBtnActive:hover {
+  background: #ededed;
+  color: #141415;
+}
+
+.swatchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+}
+
+.swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(237, 237, 237, 0.24);
+  cursor: pointer;
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swatch:hover {
+  transform: scale(1.08);
+}
+
+.swatchActive {
+  outline: 2px solid #ededed;
+  outline-offset: 2px;
+  border-color: transparent;
+}

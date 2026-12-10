@@ -1,6 +1,8 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
 
 use crate::error::{AppError, AppResult};
 use crate::library::db::LibraryDb;
@@ -115,7 +117,7 @@ pub fn sniff_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-const MAX_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_RANGE_CHUNK_BYTES: u64 = 1024 * 1024;
 
 fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     let clean = header.trim();
@@ -154,11 +156,29 @@ pub fn resolve_protocol_response_with_range(
     uri_path: &str,
     range_header: Option<&str>,
 ) -> AppResult<ProtocolRangePayload> {
+    resolve_protocol_response_cached(db, cache_dir, uri_path, range_header, None, None)
+}
+
+pub fn resolve_protocol_response_cached(
+    db: &LibraryDb,
+    cache_dir: &Path,
+    uri_path: &str,
+    range_header: Option<&str>,
+    image_path_cache: Option<&RwLock<HashMap<i64, PathBuf>>>,
+    unavailable_video_thumbs: Option<&Mutex<HashSet<i64>>>,
+) -> AppResult<ProtocolRangePayload> {
     let route = parse_protocol_route(uri_path)
         .ok_or_else(|| AppError::InvalidPath(format!("Invalid protocol route: {uri_path}")))?;
 
     match route {
         ProtocolRoute::Thumb(photo_id) => {
+            if let Some(neg) = unavailable_video_thumbs {
+                if neg.lock().map(|g| g.contains(&photo_id)).unwrap_or(false) {
+                    return Err(AppError::NotFound(
+                        "Video thumbnail unavailable".to_string(),
+                    ));
+                }
+            }
             let record = db.get_photo_path_record(photo_id)?;
             let thumb_path = match record.thumb_path {
                 Some(ref existing) if existing.exists() && !is_supported_video(existing) => {
@@ -178,6 +198,13 @@ pub fn resolve_protocol_response_with_range(
                 }
             };
             if is_supported_video(&thumb_path) {
+                if let Some(neg) = unavailable_video_thumbs {
+                    if let Ok(mut g) = neg.lock() {
+                        if g.len() < 4096 {
+                            g.insert(photo_id);
+                        }
+                    }
+                }
                 return Err(AppError::NotFound(
                     "Video thumbnail unavailable".to_string(),
                 ));
@@ -195,21 +222,36 @@ pub fn resolve_protocol_response_with_range(
             })
         }
         ProtocolRoute::Image(photo_id) => {
-            let record = db.get_photo_path_record(photo_id)?;
-            if !record.path.is_file() {
-                return Err(AppError::NotFound(format!(
-                    "Media file missing: {}",
-                    record.path.display()
-                )));
+            let mut file_path = image_path_cache
+                .and_then(|c| c.read().ok().and_then(|g| g.get(&photo_id).cloned()))
+                .filter(|p| p.is_file());
+            if file_path.is_none() {
+                let record = db.get_photo_path_record(photo_id)?;
+                if !record.path.is_file() {
+                    return Err(AppError::NotFound(format!(
+                        "Media file missing: {}",
+                        record.path.display()
+                    )));
+                }
+                if let Some(c) = image_path_cache {
+                    if let Ok(mut g) = c.write() {
+                        if g.len() >= 2048 {
+                            g.clear();
+                        }
+                        g.insert(photo_id, record.path.clone());
+                    }
+                }
+                file_path = Some(record.path);
             }
-            let total_size = fs::metadata(&record.path)?.len();
+            let path = file_path.unwrap();
+            let total_size = fs::metadata(&path)?.len();
             if let Some((start, end)) = range_header.and_then(|h| parse_byte_range(h, total_size)) {
                 let chunk_len = (end - start + 1) as usize;
-                let mut file = File::open(&record.path)?;
+                let mut file = File::open(&path)?;
                 file.seek(SeekFrom::Start(start))?;
                 let mut bytes = vec![0u8; chunk_len];
                 file.read_exact(&mut bytes)?;
-                let mime_type = mime_from_path(&record.path);
+                let mime_type = mime_from_path(&path);
                 return Ok(ProtocolRangePayload {
                     status: 206,
                     mime_type,
@@ -218,9 +260,9 @@ pub fn resolve_protocol_response_with_range(
                     total_size,
                 });
             }
-            let bytes = fs::read(&record.path)?;
+            let bytes = fs::read(&path)?;
             let mime_type =
-                sniff_mime_from_bytes(&bytes).unwrap_or_else(|| mime_from_path(&record.path));
+                sniff_mime_from_bytes(&bytes).unwrap_or_else(|| mime_from_path(&path));
             Ok(ProtocolRangePayload {
                 status: 200,
                 mime_type,

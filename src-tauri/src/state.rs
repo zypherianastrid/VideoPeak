@@ -1,6 +1,7 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock as StdRwLock};
 use tokio::sync::{RwLock, Semaphore};
 
 use crate::library::db::LibraryDb;
@@ -14,6 +15,8 @@ pub struct AppState {
     pub watcher: Arc<Mutex<Option<LibraryWatcher>>>,
     pub pc_scan_cancel: Arc<AtomicBool>,
     pub thumb_semaphore: Arc<Semaphore>,
+    pub image_path_cache: Arc<StdRwLock<HashMap<i64, PathBuf>>>,
+    pub unavailable_video_thumbs: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl AppState {
@@ -29,6 +32,8 @@ impl AppState {
             watcher: Arc::new(Mutex::new(None)),
             pc_scan_cancel: Arc::new(AtomicBool::new(false)),
             thumb_semaphore: Arc::new(Semaphore::new(concurrency)),
+            image_path_cache: Arc::new(StdRwLock::new(HashMap::new())),
+            unavailable_video_thumbs: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 }

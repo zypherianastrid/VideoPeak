@@ -1,11 +1,24 @@
 import { writeFile } from "@tauri-apps/plugin-fs";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Icon, Slider } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
-import { save as saveDialog } from "../../lib/ipc/dialog";
-import type { PhotoItem } from "../../lib/ipc/library";
+import { open as openDialog, save as saveDialog } from "../../lib/ipc/dialog";
+import type { PhotoItem, SubtitleTrack } from "../../lib/ipc/library";
+import { libraryAdapter } from "../../lib/ipc/libraryAdapter";
+import {
+  closePipWindow,
+  onPipClosed,
+  onPipDestroyed,
+  openPipWindow,
+  type PipSyncPayload,
+  type PipWindowOptions,
+} from "../../lib/ipc/pip";
 import { isTauriRuntime } from "../../lib/ipc/window";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { useToastStore } from "../../stores/toastStore";
+import { PipMiniPlayer } from "./PipMiniPlayer";
+import { SubtitlePopover } from "./SubtitlePopover";
+import { buildSubtitleOverlayStyle, findActiveCueText, formatTimecode } from "./videoHelpers";
 import { formatBytes, formatShortDate } from "./formatters";
 import styles from "./VideoPlayer.module.css";
 
@@ -22,7 +35,9 @@ interface VideoPlayerProps {
   onToggleInfo?: () => void;
   onBack: () => void;
   onOpenExternal: () => void;
+  onOpenFolder?: () => void;
   onToggleFullscreen: () => void;
+  onVideoMeta?: (meta: { width: number; height: number; duration: number }) => void;
 }
 
 const SPEED_OPTIONS = [
@@ -34,15 +49,6 @@ const SPEED_OPTIONS = [
   { value: "2", label: "2×" },
   { value: "4", label: "4×" },
 ] as const;
-
-function formatTimecode(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return "00:00.0";
-  const mins = Math.floor(sec / 60);
-  const rem = sec % 60;
-  const whole = Math.floor(rem);
-  const tenths = Math.floor((rem - whole) * 10);
-  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
-}
 
 export function VideoPlayer({
   photo,
@@ -57,7 +63,9 @@ export function VideoPlayer({
   onToggleInfo,
   onBack,
   onOpenExternal,
+  onOpenFolder,
   onToggleFullscreen,
+  onVideoMeta,
 }: VideoPlayerProps) {
   const pushToast = useToastStore((s) => s.push);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -76,7 +84,11 @@ export function VideoPlayer({
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
   const [duration, setDuration] = useState(0);
+  const draggingSeekRef = useRef(false);
+  const seekPreviewRef = useRef<number | null>(null);
+  const lastScrubSeekAtRef = useRef(0);
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState("1");
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
@@ -97,8 +109,20 @@ export function VideoPlayer({
   const [hideUiLocked, setHideUiLocked] = useState(false);
   const [autoUiHidden, setAutoUiHidden] = useState(false);
   const idleTimerRef = useRef<number | null>(null);
+  const [subtitleTracks, setSubtitleTracks] = useState<readonly SubtitleTrack[]>([]);
+  const [activeSubTrackId, setActiveSubTrackId] = useState<string | null>(null);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [subDelaySec, setSubDelaySec] = useState(0);
+  const lastSubTrackIdRef = useRef<string | null>(null);
+  const [pipActive, setPipActive] = useState(false);
+  const [previewPipSession, setPreviewPipSession] = useState<PipWindowOptions | null>(null);
 
-  const uiHidden = hideUiLocked || (playing && !advancedMode && !speedMenuOpen && autoUiHidden);
+  const subtitleStyle = useSettingsStore((s) => s.subtitleStyle);
+  const updateSubtitleStyle = useSettingsStore((s) => s.updateSubtitleStyle);
+  const resetSubtitleStyle = useSettingsStore((s) => s.resetSubtitleStyle);
+
+  const uiHidden =
+    hideUiLocked || (playing && !advancedMode && !speedMenuOpen && !subMenuOpen && autoUiHidden);
 
   const scheduleAutoHide = useCallback(() => {
     if (idleTimerRef.current !== null) {
@@ -106,12 +130,12 @@ export function VideoPlayer({
       idleTimerRef.current = null;
     }
     setAutoUiHidden(false);
-    if (playing && !advancedMode && !speedMenuOpen && !hideUiLocked) {
+    if (playing && !advancedMode && !speedMenuOpen && !subMenuOpen && !hideUiLocked) {
       idleTimerRef.current = window.setTimeout(() => {
         setAutoUiHidden(true);
       }, 2500);
     }
-  }, [advancedMode, hideUiLocked, playing, speedMenuOpen]);
+  }, [advancedMode, hideUiLocked, playing, speedMenuOpen, subMenuOpen]);
 
   useEffect(() => {
     scheduleAutoHide();
@@ -126,6 +150,9 @@ export function VideoPlayer({
   useEffect(() => {
     setPlaying(false);
     setCurrentTime(0);
+    setSeekPreviewTime(null);
+    seekPreviewRef.current = null;
+    draggingSeekRef.current = false;
     setDuration(0);
     setVideoSize({ width: 0, height: 0 });
     setAbStart(null);
@@ -133,6 +160,28 @@ export function VideoPlayer({
     setAbEnabled(false);
     setCodecError(false);
     setSpeedMenuOpen(false);
+    setSubMenuOpen(false);
+    setSubDelaySec(0);
+    setSubtitleTracks([]);
+    setActiveSubTrackId(null);
+    lastSubTrackIdRef.current = null;
+
+    let alive = true;
+    void libraryAdapter
+      .getVideoSubtitles(photo.id)
+      .then((tracks) => {
+        if (!alive) return;
+        setSubtitleTracks(tracks);
+        const firstId = tracks[0]?.id ?? null;
+        setActiveSubTrackId(firstId);
+        lastSubTrackIdRef.current = firstId;
+      })
+      .catch(() => {
+        if (alive) setSubtitleTracks([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, [photo.id]);
 
   useEffect(() => {
@@ -149,16 +198,14 @@ export function VideoPlayer({
   }, []);
 
   useEffect(() => {
-    if (!playing || !abEnabled || abStart === null || abEnd === null || abEnd <= abStart) {
-      return;
-    }
+    if (!playing) return;
     let rafId = 0;
     const tick = () => {
       const v = videoRef.current;
       if (v && !v.paused) {
         const t = v.currentTime;
         setCurrentTime(t);
-        if (t >= abEnd) {
+        if (abEnabled && abStart !== null && abEnd !== null && abEnd > abStart && t >= abEnd) {
           v.currentTime = abStart;
           setCurrentTime(abStart);
         }
@@ -222,14 +269,53 @@ export function VideoPlayer({
     }
   }, [audioBoost, ensureAudioBoostGraph]);
 
-  const seekTo = useCallback((nextTime: number) => {
+  const seekTo = useCallback((nextTime: number, fast = false) => {
     const v = videoRef.current;
     if (!v) return;
     const maxD = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
     const clamped = maxD > 0 ? Math.min(maxD, Math.max(0, nextTime)) : Math.max(0, nextTime);
-    v.currentTime = clamped;
+    if (fast && typeof v.fastSeek === "function") {
+      v.fastSeek(clamped);
+    } else {
+      v.currentTime = clamped;
+    }
     setCurrentTime(clamped);
   }, []);
+
+  const handleSeekSliderChange = useCallback(
+    (nextTime: number) => {
+      const v = videoRef.current;
+      const maxD = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+      const clamped = maxD > 0 ? Math.min(maxD, Math.max(0, nextTime)) : Math.max(0, nextTime);
+      if (draggingSeekRef.current) {
+        seekPreviewRef.current = clamped;
+        setSeekPreviewTime(clamped);
+        const now = performance.now();
+        if (now - lastScrubSeekAtRef.current >= 110) {
+          lastScrubSeekAtRef.current = now;
+          seekTo(clamped, true);
+        }
+      } else {
+        seekTo(clamped, false);
+      }
+    },
+    [duration, seekTo],
+  );
+
+  const handleSeekDragStateChange = useCallback(
+    (dragging: boolean) => {
+      draggingSeekRef.current = dragging;
+      if (!dragging) {
+        const finalTime = seekPreviewRef.current;
+        seekPreviewRef.current = null;
+        setSeekPreviewTime(null);
+        if (finalTime !== null) {
+          seekTo(finalTime, false);
+        }
+      }
+    },
+    [seekTo],
+  );
 
   const stepFrame = useCallback(
     (dir: -1 | 1) => {
@@ -349,19 +435,120 @@ export function VideoPlayer({
     saturation,
   ]);
 
+  const applyPipSync = useCallback(
+    (sync: PipSyncPayload) => {
+      setPipActive(false);
+      setPreviewPipSession(null);
+      if (sync.photoId !== photo.id) return;
+      const v = videoRef.current;
+      if (!v) return;
+      if (Number.isFinite(sync.currentTime) && sync.currentTime >= 0) {
+        v.currentTime = sync.currentTime;
+        setCurrentTime(sync.currentTime);
+      }
+      v.muted = sync.muted;
+      setMuted(sync.muted);
+      if (sync.playing) {
+        void v.play().catch(() => {
+          setPlaying(false);
+        });
+      } else {
+        v.pause();
+      }
+    },
+    [photo.id],
+  );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    const unClosed = onPipClosed((sync) => {
+      if (alive) applyPipSync(sync);
+    });
+    const unDestroyed = onPipDestroyed(() => {
+      if (alive) setPipActive(false);
+    });
+    return () => {
+      alive = false;
+      void unClosed.then((fn) => fn());
+      void unDestroyed.then((fn) => fn());
+    };
+  }, [applyPipSync]);
+
   const handleTogglePiP = useCallback(async () => {
     const v = videoRef.current;
-    if (!v || !document.pictureInPictureEnabled) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else {
-        await v.requestPictureInPicture();
+    if (!v) return;
+
+    if (isTauriRuntime()) {
+      if (pipActive) {
+        setPipActive(false);
+        try {
+          await closePipWindow(null);
+        } catch {
+          // Ignore if already closed
+        }
+        return;
       }
-    } catch {
-      pushToast({ title: "Picture-in-Picture tidak tersedia pada media ini", tone: "info" });
+
+      const wasPlaying = !v.paused && !v.ended;
+      const timeNow = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      v.pause();
+      setPipActive(true);
+      try {
+        await openPipWindow({
+          photoId: photo.id,
+          fileName: photo.fileName,
+          currentTime: timeNow,
+          playbackRate: Number(playbackRate) || 1,
+          playing: wasPlaying,
+          muted,
+          loopVideo,
+          subTrackId: activeSubTrackId,
+          width: videoSize.width > 0 ? videoSize.width : photo.width || undefined,
+          height: videoSize.height > 0 ? videoSize.height : photo.height || undefined,
+        });
+      } catch {
+        setPipActive(false);
+        pushToast({ title: "Gagal membuka jendela Picture-in-Picture", tone: "info" });
+      }
+      return;
     }
-  }, [pushToast]);
+
+    if (previewPipSession) {
+      setPreviewPipSession(null);
+      setPipActive(false);
+      return;
+    }
+
+    const wasPlaying = !v.paused && !v.ended;
+    const timeNow = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+    v.pause();
+    setPipActive(true);
+    setPreviewPipSession({
+      photoId: photo.id,
+      fileName: photo.fileName,
+      currentTime: timeNow,
+      playbackRate: Number(playbackRate) || 1,
+      playing: wasPlaying,
+      muted,
+      loopVideo,
+      subTrackId: activeSubTrackId,
+    });
+  }, [
+    activeSubTrackId,
+    loopVideo,
+    muted,
+    photo.fileName,
+    photo.height,
+    photo.id,
+    photo.width,
+    pipActive,
+    playbackRate,
+    previewPipSession,
+    pushToast,
+    videoSize.height,
+    videoSize.width,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -373,12 +560,25 @@ export function VideoPlayer({
         e.preventDefault();
         if (hideUiLocked) {
           setHideUiLocked(false);
+        } else if (subMenuOpen) {
+          setSubMenuOpen(false);
         } else if (speedMenuOpen) {
           setSpeedMenuOpen(false);
         } else if (advancedMode) {
           setAdvancedMode(false);
         } else {
           onBack();
+        }
+      } else if (e.key.toLowerCase() === "c") {
+        if (subtitleTracks.length > 0) {
+          e.preventDefault();
+          setActiveSubTrackId((cur) => {
+            if (cur !== null) {
+              lastSubTrackIdRef.current = cur;
+              return null;
+            }
+            return lastSubTrackIdRef.current ?? subtitleTracks[0]?.id ?? null;
+          });
         }
       } else if (e.key.toLowerCase() === "u") {
         e.preventDefault();
@@ -432,8 +632,47 @@ export function VideoPlayer({
     setAbPoint,
     speedMenuOpen,
     stepFrame,
+    subMenuOpen,
+    subtitleTracks,
     togglePlay,
   ]);
+
+  const handleLoadExternalSubtitle = useCallback(async () => {
+    try {
+      const picked = isTauriRuntime()
+        ? await openDialog({
+            multiple: false,
+            title: "Pilih file subtitle",
+            filters: [{ name: "File Subtitle", extensions: ["srt", "vtt", "ass", "ssa"] }],
+          })
+        : "demo_external.srt";
+      if (typeof picked !== "string" || !picked) return;
+      const track = await libraryAdapter.loadSubtitleFile(picked);
+      setSubtitleTracks((prev) => [...prev, track]);
+      setActiveSubTrackId(track.id);
+      lastSubTrackIdRef.current = track.id;
+      pushToast({ title: `Subtitel dimuat: ${track.label}`, tone: "success" });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : "Gagal memuat file subtitle",
+        tone: "danger",
+      });
+    }
+  }, [pushToast]);
+
+  const displayedTime = seekPreviewTime ?? currentTime;
+  const activeSubTrack = useMemo(
+    () => subtitleTracks.find((tr) => tr.id === activeSubTrackId) ?? null,
+    [activeSubTrackId, subtitleTracks],
+  );
+  const activeSubtitleText = useMemo(
+    () => (activeSubTrack ? findActiveCueText(activeSubTrack.cues, displayedTime - subDelaySec) : null),
+    [activeSubTrack, displayedTime, subDelaySec],
+  );
+  const subtitleOverlayInlineStyle = useMemo(
+    () => buildSubtitleOverlayStyle(subtitleStyle, { uiVisible: !uiHidden, compact: false }),
+    [subtitleStyle, uiHidden],
+  );
 
   let rotatedScale = 1;
   if (rotationDeg % 180 !== 0 && stageSize.width > 0 && stageSize.height > 0) {
@@ -458,13 +697,20 @@ export function VideoPlayer({
         {codecError ? (
           <div className={styles.errorCard} data-testid="video-codec-fallback">
             <Icon name="alert-circle" size={28} />
-            <div style={{ fontWeight: 600 }}>Format/codec video tidak dapat didekode langsung</div>
-            <div style={{ color: "rgba(255,255,255,0.7)", fontSize: "var(--font-size-sm)" }}>
-              File `.{photo.extension}` memerlukan codec eksternal. Buka di pemutar sistem Windows.
+            <div style={{ fontWeight: 500 }}>Format/codec video tidak dapat didekode langsung</div>
+            <div style={{ color: "rgba(255,255,255,0.72)", fontSize: "var(--font-size-sm)" }}>
+              File .{photo.extension} memerlukan codec eksternal. Buka di pemutar sistem Windows.
             </div>
-            <Button variant="primary" icon="upload" onClick={onOpenExternal}>
-              Buka di pemutar eksternal
-            </Button>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+              <Button variant="primary" icon="play" onClick={onOpenExternal}>
+                Buka di pemutar eksternal
+              </Button>
+              {onOpenFolder ? (
+                <Button variant="secondary" icon="folder" onClick={onOpenFolder}>
+                  Buka lokasi file
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : (
           <video
@@ -474,7 +720,7 @@ export function VideoPlayer({
             crossOrigin="anonymous"
             controls={false}
             playsInline
-            preload="metadata"
+            preload="auto"
             className={styles.videoEl}
             style={{
               filter: `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`,
@@ -485,10 +731,16 @@ export function VideoPlayer({
             onPause={() => setPlaying(false)}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
-              setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+              const dur = Number.isFinite(v.duration) ? v.duration : 0;
+              setDuration(dur);
               if (v.videoWidth > 0 && v.videoHeight > 0) {
                 setVideoSize({ width: v.videoWidth, height: v.videoHeight });
               }
+              onVideoMeta?.({
+                width: v.videoWidth || 0,
+                height: v.videoHeight || 0,
+                duration: dur,
+              });
               if (v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.2) {
                 v.currentTime = 0.1;
               }
@@ -497,6 +749,7 @@ export function VideoPlayer({
               const t = e.currentTarget.currentTime;
               setCurrentTime(t);
               if (
+                !e.currentTarget.paused &&
                 abEnabled &&
                 abStart !== null &&
                 abEnd !== null &&
@@ -507,12 +760,21 @@ export function VideoPlayer({
               }
             }}
             onError={() => {
-              if (isTauriRuntime()) setCodecError(true);
+              setCodecError(true);
             }}
           />
         )}
         <div className={cx(styles.topScrim, styles.uiLayer, uiHidden && styles.uiHidden)} />
         <div className={cx(styles.bottomScrim, styles.uiLayer, uiHidden && styles.uiHidden)} />
+        {!codecError && activeSubtitleText ? (
+          <div
+            className={styles.subtitleOverlay}
+            style={subtitleOverlayInlineStyle}
+            data-testid="video-subtitle-overlay"
+          >
+            {activeSubtitleText}
+          </div>
+        ) : null}
       </div>
 
       {/* Top Floating Bar */}
@@ -522,6 +784,7 @@ export function VideoPlayer({
             role="button"
             tabIndex={0}
             aria-label="Kembali ke Koleksi"
+            title="Kembali ke Koleksi (Esc)"
             data-testid="viewer-back-btn"
             className={styles.backIconBtn}
             onClick={onBack}
@@ -545,6 +808,7 @@ export function VideoPlayer({
             role="button"
             tabIndex={canPrev ? 0 : -1}
             aria-label="Media sebelumnya"
+            title="Media sebelumnya"
             aria-disabled={!canPrev}
             data-testid="video-prev-btn"
             className={cx(styles.dockBtn, !canPrev && styles.dockBtnDisabled)}
@@ -557,6 +821,7 @@ export function VideoPlayer({
             role="button"
             tabIndex={canNext ? 0 : -1}
             aria-label="Media berikutnya"
+            title="Media berikutnya"
             aria-disabled={!canNext}
             data-testid="video-next-btn"
             className={cx(styles.dockBtn, !canNext && styles.dockBtnDisabled)}
@@ -570,6 +835,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Favoritkan video"
+              title="Favoritkan video"
               aria-pressed={photo.isFavorite}
               data-testid="video-fav-btn"
               className={cx(styles.dockBtn, photo.isFavorite && styles.dockBtnActive)}
@@ -584,6 +850,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Panel informasi"
+              title="Panel informasi (I)"
               aria-pressed={infoOpen}
               data-testid="video-info-btn"
               className={cx(styles.dockBtn, infoOpen && styles.dockBtnActive)}
@@ -597,6 +864,7 @@ export function VideoPlayer({
             role="button"
             tabIndex={0}
             aria-label={hideUiLocked ? "Tampilkan UI (U)" : "Sembunyikan UI (U)"}
+            title={hideUiLocked ? "Tampilkan UI (U)" : "Sembunyikan UI (U)"}
             aria-pressed={hideUiLocked}
             data-testid="video-hide-ui-btn"
             className={cx(styles.dockBtn, hideUiLocked && styles.dockBtnActive)}
@@ -608,21 +876,23 @@ export function VideoPlayer({
         </div>
       </div>
 
-      {/* Bottom Floating Seekbar + Pill Dock + Visual & Audio Card */}
-      <div className={cx(styles.bottomOverlay, styles.uiLayer, uiHidden && styles.uiHidden)}>
+      {/* Bottom Floating Seekbar + Pill Dock + Visual & Audio Card (hidden on codecError) */}
+      {!codecError ? (
+        <div className={cx(styles.bottomOverlay, styles.uiLayer, uiHidden && styles.uiHidden)}>
         <div className={styles.seekRow}>
           <span className={styles.timecodeEdge} data-testid="video-timecode">
-            {formatTimecode(currentTime)}
+            {formatTimecode(displayedTime)}
           </span>
           <div style={{ flex: 1 }}>
             <Slider
               ariaLabel="Posisi video"
-              value={currentTime}
+              value={displayedTime}
               min={0}
               max={Math.max(1, duration)}
               step={0.05}
               testId="video-seek-slider"
-              onValueChange={seekTo}
+              onValueChange={handleSeekSliderChange}
+              onDragStateChange={handleSeekDragStateChange}
             />
           </div>
           <span className={cx(styles.timecodeEdge, styles.timecodeEdgeRight)}>
@@ -698,6 +968,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label={playing ? "Jeda" : "Putar"}
+              title={playing ? "Jeda (Spasi / K)" : "Putar (Spasi / K)"}
               data-testid="video-play-btn"
               className={styles.playCircleBtn}
               onClick={togglePlay}
@@ -710,6 +981,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Mundur 5 detik"
+              title="Mundur 5 detik"
               data-testid="video-skip-back"
               className={styles.dockBtn}
               onClick={() => seekTo(currentTime - 5)}
@@ -722,6 +994,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Maju 5 detik"
+              title="Maju 5 detik"
               data-testid="video-skip-forward"
               className={styles.dockBtn}
               onClick={() => seekTo(currentTime + 5)}
@@ -734,6 +1007,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label={muted ? "Bunyikan" : "Bisukan"}
+              title={muted ? "Bunyikan audio (M)" : "Bisukan audio (M)"}
               aria-pressed={muted}
               data-testid="video-mute-btn"
               className={cx(styles.dockBtn, muted && styles.dockBtnActive)}
@@ -749,6 +1023,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Mundur 1 frame"
+              title="Mundur 1 frame (,)"
               data-testid="video-step-back"
               className={styles.dockBtn}
               onClick={() => stepFrame(-1)}
@@ -761,6 +1036,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Maju 1 frame"
+              title="Maju 1 frame (.)"
               data-testid="video-step-forward"
               className={styles.dockBtn}
               onClick={() => stepFrame(1)}
@@ -799,6 +1075,7 @@ export function VideoPlayer({
                 role="button"
                 tabIndex={0}
                 aria-label="Kecepatan putar"
+                title="Kecepatan putar"
                 data-testid="video-speed-select"
                 className={cx(styles.dockBtn, styles.speedBtn)}
                 onClick={() => setSpeedMenuOpen((o) => !o)}
@@ -814,6 +1091,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Tetapkan titik A"
+              title="Tetapkan titik awal A-B Loop ([)"
               aria-pressed={abStart !== null}
               data-testid="video-ab-set-a"
               className={cx(styles.dockBtn, abStart !== null && styles.dockBtnActive)}
@@ -829,6 +1107,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Tetapkan titik B"
+              title="Tetapkan titik akhir A-B Loop (])"
               aria-pressed={abEnd !== null}
               data-testid="video-ab-set-b"
               className={cx(styles.dockBtn, abEnd !== null && styles.dockBtnActive)}
@@ -844,6 +1123,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Ulangi video / A-B Loop"
+              title="Ulangi video / Hapus A-B Loop"
               aria-pressed={loopVideo || abEnabled}
               data-testid="video-loop-toggle"
               className={cx(styles.dockBtn, (loopVideo || abEnabled) && styles.dockBtnActive)}
@@ -875,6 +1155,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Visual & Audio"
+              title="Pengaturan Visual & Audio (V)"
               aria-pressed={advancedMode}
               data-testid="video-advanced-toggle"
               className={cx(styles.dockBtn, advancedMode && styles.dockBtnActive)}
@@ -884,10 +1165,46 @@ export function VideoPlayer({
               <Icon name="sliders" size={16} />
             </div>
 
+            <div style={{ position: "relative" }}>
+              {subMenuOpen ? (
+                <SubtitlePopover
+                  tracks={subtitleTracks}
+                  activeTrackId={activeSubTrackId}
+                  delaySec={subDelaySec}
+                  styleConfig={subtitleStyle}
+                  onSelectTrack={(trackId) => {
+                    if (trackId) lastSubTrackIdRef.current = trackId;
+                    setActiveSubTrackId(trackId);
+                  }}
+                  onLoadExternalSubtitle={() => void handleLoadExternalSubtitle()}
+                  onChangeDelaySec={setSubDelaySec}
+                  onUpdateStyle={updateSubtitleStyle}
+                  onResetAll={() => {
+                    setSubDelaySec(0);
+                    resetSubtitleStyle();
+                  }}
+                />
+              ) : null}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Subtitel & Kustomisasi"
+                title="Subtitel & Kustomisasi (C)"
+                aria-pressed={activeSubTrackId !== null}
+                data-testid="video-subtitle-btn"
+                className={cx(styles.dockBtn, activeSubTrackId !== null && styles.dockBtnActive)}
+                onClick={() => setSubMenuOpen((o) => !o)}
+                onKeyDown={onActivateKey(() => setSubMenuOpen((o) => !o))}
+              >
+                <Icon name="subtitles" size={16} />
+              </div>
+            </div>
+
             <div
               role="button"
               tabIndex={0}
               aria-label="Tangkap Frame (PNG)"
+              title="Tangkap frame saat ini sebagai PNG"
               data-testid="video-capture-btn"
               className={styles.dockBtn}
               onClick={handleCaptureFrame}
@@ -900,8 +1217,10 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Picture in Picture"
+              title="Picture-in-Picture (Jendela mengambang MediaPeak)"
+              aria-pressed={pipActive}
               data-testid="video-pip-btn"
-              className={styles.dockBtn}
+              className={cx(styles.dockBtn, pipActive && styles.dockBtnActive)}
               onClick={() => void handleTogglePiP()}
               onKeyDown={onActivateKey(() => void handleTogglePiP())}
             >
@@ -912,6 +1231,7 @@ export function VideoPlayer({
               role="button"
               tabIndex={0}
               aria-label="Layar penuh"
+              title="Layar penuh (F / F11)"
               aria-pressed={fullscreen}
               data-testid="video-fullscreen-btn"
               className={cx(styles.dockBtn, fullscreen && styles.dockBtnActive)}
@@ -923,6 +1243,24 @@ export function VideoPlayer({
           </div>
         </div>
       </div>
+      ) : null}
+
+      {previewPipSession ? (
+        <PipMiniPlayer
+          standalone={false}
+          photoId={previewPipSession.photoId}
+          fileName={previewPipSession.fileName}
+          src={src}
+          initialTime={previewPipSession.currentTime}
+          initialPlaying={previewPipSession.playing}
+          initialMuted={previewPipSession.muted}
+          playbackRate={previewPipSession.playbackRate}
+          loopVideo={previewPipSession.loopVideo}
+          subtitleTracks={subtitleTracks}
+          initialSubTrackId={previewPipSession.subTrackId}
+          onClose={applyPipSync}
+        />
+      ) : null}
     </div>
   );
 }

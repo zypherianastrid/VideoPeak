@@ -26,12 +26,24 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_denylist(&["pip"])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
                 )
                 .build(),
-        );
+        )
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label() == "main" {
+                    if let Some(pip) = window.app_handle().get_webview_window("pip") {
+                        let _ = pip.close();
+                    }
+                } else if window.label() == "pip" {
+                    let _ = window.app_handle().emit_to("main", "mediapeak://pip-destroyed", ());
+                }
+            }
+        });
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -73,6 +85,8 @@ pub fn run() {
                 let state = app_handle.state::<AppState>();
                 let db = state.db.clone();
                 let cache_dir = state.cache_dir.clone();
+                let path_cache = state.image_path_cache.clone();
+                let unavailable_thumbs = state.unavailable_video_thumbs.clone();
                 let is_thumb = uri_path.trim_start_matches('/').starts_with("thumb/");
                 // Bound concurrent cold thumbnail generation so scrolling thousands of photos stays lightweight.
                 let _permit = if is_thumb {
@@ -82,11 +96,13 @@ pub fn run() {
                 };
 
                 let result = tokio::task::spawn_blocking(move || {
-                    protocol::resolve_protocol_response_with_range(
+                    protocol::resolve_protocol_response_cached(
                         &db,
                         &cache_dir,
                         &uri_path,
                         range_header.as_deref(),
+                        Some(&path_cache),
+                        Some(&unavailable_thumbs),
                     )
                 })
                 .await;
@@ -146,6 +162,8 @@ pub fn run() {
             let watcher_for_bg = app_state.watcher.clone();
             let db_for_watch_bg = db.clone();
             let app_for_watch_bg = app.handle().clone();
+            let db_prune = db.clone();
+            let app_prune = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::task::spawn_blocking(move || {
                     let db_inner_cb = db_for_watch_bg.clone();
@@ -212,25 +230,40 @@ pub fn run() {
                             *guard = Some(watcher);
                         }
                     }
-
-                    // Prune any files that were deleted on disk while MediaPeak was closed
-                    if let Ok(removed) = db_for_watch_bg.prune_missing_photos() {
-                        if removed > 0 {
-                            let _ = app_for_watch_bg.emit(
-                                "mediapeak://library-changed",
-                                library::watcher::LibraryChangedEvent {
-                                    kind: LibraryChangedKind::Removed,
-                                    paths: Vec::new(),
-                                },
-                            );
-                        }
-                    }
                 })
                 .await;
+
+                // Delay startup stale-file pruning so initial gallery render & first scroll never contend with disk stat I/O
+                tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+                let removed = tokio::task::spawn_blocking(move || db_prune.prune_missing_photos())
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or(0);
+                if removed > 0 {
+                    let _ = app_prune.emit(
+                        "mediapeak://library-changed",
+                        library::watcher::LibraryChangedEvent {
+                            kind: LibraryChangedKind::Removed,
+                            paths: Vec::new(),
+                        },
+                    );
+                }
             });
 
             app.manage(app_state);
             theme::spawn_windows_accent_watcher(app.handle().clone());
+
+            // Auto-register MediaPeak file associations (33 image/video formats) in HKCU on startup
+            if !commands::is_e2e_active() {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+                    let _ = tokio::task::spawn_blocking(
+                        library::file_assoc::register_current_exe_file_associations,
+                    )
+                    .await;
+                });
+            }
 
             // Safety fallback: reveal window if WebView mount ever takes longer than expected
             let safety_app = app.handle().clone();
@@ -252,6 +285,8 @@ pub fn run() {
             commands::get_windows_accent_color,
             commands::get_e2e_config,
             commands::reveal_main_window,
+            commands::open_pip_window,
+            commands::close_pip_window,
             commands::library::add_library_folder,
             commands::library::remove_library_folder,
             commands::library::list_library_folders,
@@ -276,6 +311,12 @@ pub fn run() {
             commands::library::copy_photos_to_dir,
             commands::library::move_photos_to_dir,
             commands::library::open_in_explorer,
+            commands::library::open_external_player,
+            commands::library::get_video_subtitles,
+            commands::library::load_subtitle_file,
+            commands::library::get_file_association_status,
+            commands::library::register_file_associations,
+            commands::library::open_windows_default_apps,
             commands::library::save_viewer_transform,
             commands::library::export_photo_copy,
             commands::library::open_external_path,

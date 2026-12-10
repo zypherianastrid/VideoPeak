@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,11 +13,9 @@ import {
 } from "react";
 import { Button, ContextMenu, Icon, type MenuItemDef } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
-import { DEMO_VIDEO_DATA_URI } from "../../lib/ipc/demoVideo";
 import type { PhotoItem } from "../../lib/ipc/library";
-import { resolvePhotoFullSrc, resolvePhotoThumbSrc } from "../../lib/ipc/libraryAdapter";
+import { resolvePhotoThumbSrc } from "../../lib/ipc/libraryAdapter";
 import { isVideoItem } from "../../lib/ipc/mediaTypes";
-import { isTauriRuntime } from "../../lib/ipc/window";
 import type { GridAspectRatio, GridDensity } from "../../stores/libraryStore";
 import {
   buildVirtualLayout,
@@ -57,6 +56,167 @@ interface MarqueeBox {
   curX: number;
   curY: number;
 }
+
+function formatGroupCount(items: readonly PhotoItem[]): string {
+  let hasVideo = false;
+  let hasPhoto = false;
+  for (const item of items) {
+    if (isVideoItem(item)) hasVideo = true;
+    else hasPhoto = true;
+    if (hasVideo && hasPhoto) return `${items.length} item`;
+  }
+  return hasVideo ? `${items.length} video` : `${items.length} foto`;
+}
+
+interface GridTileProps {
+  photo: PhotoItem;
+  width: number;
+  height: number;
+  selected: boolean;
+  pressing: boolean;
+  thumbFallback: boolean;
+  hasSelectionMode: boolean;
+  onThumbError: (photoId: number) => void;
+  onPointerDown: (e: PointerEvent<HTMLDivElement>, photo: PhotoItem) => void;
+  onPointerMove: (e: PointerEvent<HTMLDivElement>) => void;
+  onCancelLongPress: () => void;
+  onClick: (e: MouseEvent<HTMLDivElement>, photo: PhotoItem) => void;
+  onOpenPhoto?: (photo: PhotoItem) => void;
+  onContextPhoto: (photo: PhotoItem) => void;
+  onSelectToggle: (photoId: number) => void;
+  onToggleFavorite: (photoId: number, next: boolean) => void;
+}
+
+const GridTile = memo(function GridTile({
+  photo,
+  width,
+  height,
+  selected,
+  pressing,
+  thumbFallback,
+  hasSelectionMode,
+  onThumbError,
+  onPointerDown,
+  onPointerMove,
+  onCancelLongPress,
+  onClick,
+  onOpenPhoto,
+  onContextPhoto,
+  onSelectToggle,
+  onToggleFavorite,
+}: GridTileProps) {
+  const video = isVideoItem(photo);
+  return (
+    <div
+      role="listitem"
+      className={styles.tileWrap}
+      data-grid-tile-memo="true"
+      style={{ width, height }}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        aria-label={photo.fileName}
+        data-photo-tile="true"
+        data-testid={`photo-tile-${photo.id}`}
+        className={cx(
+          styles.tile,
+          selected && styles.tileSelected,
+          pressing && styles.tilePressing,
+        )}
+        onPointerDown={(e) => onPointerDown(e, photo)}
+        onPointerMove={onPointerMove}
+        onPointerUp={onCancelLongPress}
+        onPointerCancel={onCancelLongPress}
+        onPointerLeave={onCancelLongPress}
+        onClick={(e) => onClick(e, photo)}
+        onDoubleClick={() => {
+          if (!hasSelectionMode) onOpenPhoto?.(photo);
+        }}
+        onContextMenu={() => onContextPhoto(photo)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onOpenPhoto?.(photo);
+          } else if (e.key === " ") {
+            e.preventDefault();
+            onSelectToggle(photo.id);
+          }
+        }}
+      >
+        {video && thumbFallback ? (
+          <div
+            className={styles.videoPlaceholder}
+            data-testid={`video-thumb-placeholder-${photo.id}`}
+          >
+            <Icon name="video" size={26} />
+            <span className={styles.videoPlaceholderHint}>Pratinjau tidak tersedia</span>
+          </div>
+        ) : (
+          <img
+            src={resolvePhotoThumbSrc(photo)}
+            alt={photo.fileName}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            className={styles.tileImg}
+            onError={() => {
+              if (video) onThumbError(photo.id);
+            }}
+          />
+        )}
+        {video ? (
+          <div className={styles.videoBadge} data-testid={`video-badge-${photo.id}`}>
+            <Icon name="video" size={12} />
+            <span>{photo.extension.toUpperCase()}</span>
+          </div>
+        ) : null}
+        <div
+          className={cx(
+            styles.tileLabel,
+            video && thumbFallback && styles.tileLabelVisible,
+          )}
+        >
+          {photo.fileName}
+        </div>
+      </div>
+
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label="Pilih foto"
+        data-tile-control="true"
+        className={cx(
+          styles.checkBadge,
+          selected ? styles.checkBadgeVisible : styles.checkBadgeHover,
+        )}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectToggle(photo.id);
+        }}
+        onKeyDown={onActivateKey(() => onSelectToggle(photo.id))}
+      >
+        {selected ? <Icon name="check" size={12} /> : null}
+      </div>
+
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label={photo.isFavorite ? "Hapus favorit" : "Favoritkan"}
+        data-tile-control="true"
+        className={cx(styles.favPill, photo.isFavorite && styles.favPillActive)}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleFavorite(photo.id, !photo.isFavorite);
+        }}
+        onKeyDown={onActivateKey(() => onToggleFavorite(photo.id, !photo.isFavorite))}
+      >
+        <Icon name={photo.isFavorite ? "heart-filled" : "heart"} size={14} />
+      </div>
+    </div>
+  );
+});
 
 export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   photos,
@@ -100,14 +260,14 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const gap = density === "compact" ? 2 : 6;
 
-  const cancelLongPress = () => {
+  const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
     longPressOriginRef.current = null;
     setPressingPhotoId(null);
-  };
+  }, []);
 
   useLayoutEffect(() => {
     const el = scrollContainerRef.current;
@@ -123,7 +283,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [scrollContainerRef, photos.length]);
+  }, [scrollContainerRef]);
 
   useEffect(() => {
     return () => {
@@ -137,6 +297,13 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   }, []);
 
   const groups = useMemo(() => groupPhotosByDate(photos), [photos]);
+  const groupCountLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of groups) {
+      map.set(g.key, formatGroupCount(g.photos));
+    }
+    return map;
+  }, [groups]);
   const layout = useMemo(
     () => buildVirtualLayout(groups, viewportWidth - 4, thumbSize, gap, aspectRatio),
     [groups, viewportWidth, thumbSize, gap, aspectRatio],
@@ -170,49 +337,62 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     onScrubberSync?.(layout.scrubberStops, stickyGroup.groupKey);
   }, [layout.scrubberStops, stickyGroup, onScrubberSync]);
 
-  const handleTilePointerDown = (e: PointerEvent<HTMLDivElement>, photo: PhotoItem) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const target = e.target as HTMLElement;
-    if (target.closest("[data-tile-control='true']")) return;
+  const handleTilePointerDown = useCallback(
+    (e: PointerEvent<HTMLDivElement>, photo: PhotoItem) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement;
+      if (target.closest("[data-tile-control='true']")) return;
 
-    cancelLongPress();
-    longPressOriginRef.current = { photoId: photo.id, x: e.clientX, y: e.clientY };
-    setPressingPhotoId(photo.id);
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      longPressOriginRef.current = null;
-      setPressingPhotoId(null);
-      suppressClickPhotoIdRef.current = photo.id;
-      onSelectToggle(photo.id);
-    }, 420);
-  };
-
-  const handleTilePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const origin = longPressOriginRef.current;
-    if (!origin) return;
-    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 6) {
       cancelLongPress();
-    }
-  };
+      longPressOriginRef.current = { photoId: photo.id, x: e.clientX, y: e.clientY };
+      setPressingPhotoId(photo.id);
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        longPressOriginRef.current = null;
+        setPressingPhotoId(null);
+        suppressClickPhotoIdRef.current = photo.id;
+        onSelectToggle(photo.id);
+      }, 420);
+    },
+    [cancelLongPress, onSelectToggle],
+  );
 
-  const handleTileClick = (e: MouseEvent<HTMLDivElement>, photo: PhotoItem) => {
-    e.stopPropagation();
-    if (suppressClickPhotoIdRef.current === photo.id) {
-      suppressClickPhotoIdRef.current = null;
-      return;
-    }
-    if (e.ctrlKey || e.metaKey) {
-      onSelectToggle(photo.id);
-    } else if (e.shiftKey) {
-      onSelectRange(photo.id);
-    } else if (selectedIds.length > 0) {
-      // Selection mode is already active (entered via long press): click toggles selection
-      onSelectToggle(photo.id);
-    } else {
-      // Normal single click opens photo directly in Viewer
-      onOpenPhoto?.(photo);
-    }
-  };
+  const handleTilePointerMove = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      const origin = longPressOriginRef.current;
+      if (!origin) return;
+      if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 6) {
+        cancelLongPress();
+      }
+    },
+    [cancelLongPress],
+  );
+
+  const handleTileClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>, photo: PhotoItem) => {
+      e.stopPropagation();
+      if (suppressClickPhotoIdRef.current === photo.id) {
+        suppressClickPhotoIdRef.current = null;
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        onSelectToggle(photo.id);
+      } else if (e.shiftKey) {
+        onSelectRange(photo.id);
+      } else if (selectedIds.length > 0) {
+        // Selection mode is already active (entered via long press): click toggles selection
+        onSelectToggle(photo.id);
+      } else {
+        // Normal single click opens photo directly in Viewer
+        onOpenPhoto?.(photo);
+      }
+    },
+    [onOpenPhoto, onSelectRange, onSelectToggle, selectedIds.length],
+  );
+
+  const handleThumbError = useCallback((photoId: number) => {
+    setVideoThumbFallbackIds((prev) => (prev[photoId] ? prev : { ...prev, [photoId]: true }));
+  }, []);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
@@ -355,7 +535,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     : null;
 
   return (
-    <ContextMenu items={ctxMenuItems} className={styles.container}>
+    <ContextMenu items={ctxMenuItems} className={styles.contextWrap}>
       <div
         ref={scrollContainerRef}
         role="list"
@@ -382,7 +562,9 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
           <div role="none" className={styles.stickySlot}>
             <div className={styles.stickyHeader} data-testid="sticky-date-header">
               <span className={styles.groupTitle}>{stickyGroup.label}</span>
-              <span className={styles.groupCount}>{stickyGroup.count} foto</span>
+              <span className={styles.groupCount}>
+                {groupCountLabelMap.get(stickyGroup.groupKey) ?? `${stickyGroup.count} foto`}
+              </span>
             </div>
           </div>
         ) : null}
@@ -405,7 +587,9 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
                   style={{ top: row.top, height: row.height }}
                 >
                   <span className={styles.groupTitle}>{row.label}</span>
-                  <span className={styles.groupCount}>{row.count} foto</span>
+                  <span className={styles.groupCount}>
+                    {groupCountLabelMap.get(row.groupKey) ?? `${row.count} foto`}
+                  </span>
                 </div>
               );
             }
@@ -417,127 +601,27 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
                 className={styles.rowGrid}
                 style={{ top: row.top, height: layout.tileHeight, gap }}
               >
-                {row.items.map((photo) => {
-                  const selected = selectedSet.has(photo.id);
-                  const pressing = pressingPhotoId === photo.id;
-                  return (
-                    <div
-                      key={photo.id}
-                      role="listitem"
-                      className={styles.tileWrap}
-                      style={{ width: layout.tileWidth, height: layout.tileHeight }}
-                    >
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={selected}
-                        aria-label={photo.fileName}
-                        data-photo-tile="true"
-                        data-testid={`photo-tile-${photo.id}`}
-                        className={cx(
-                          styles.tile,
-                          selected && styles.tileSelected,
-                          pressing && styles.tilePressing,
-                        )}
-                        onPointerDown={(e) => handleTilePointerDown(e, photo)}
-                        onPointerMove={handleTilePointerMove}
-                        onPointerUp={cancelLongPress}
-                        onPointerCancel={cancelLongPress}
-                        onPointerLeave={cancelLongPress}
-                        onClick={(e) => handleTileClick(e, photo)}
-                        onDoubleClick={() => {
-                          if (selectedIds.length === 0) onOpenPhoto?.(photo);
-                        }}
-                        onContextMenu={() => setCtxPhoto(photo)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            onOpenPhoto?.(photo);
-                          } else if (e.key === " ") {
-                            e.preventDefault();
-                            onSelectToggle(photo.id);
-                          }
-                        }}
-                      >
-                        {isVideoItem(photo) &&
-                        (!isTauriRuntime() || videoThumbFallbackIds[photo.id]) ? (
-                          <video
-                            src={
-                              isTauriRuntime()
-                                ? `${resolvePhotoFullSrc(photo)}#t=0.35`
-                                : `${DEMO_VIDEO_DATA_URI}#t=0.35`
-                            }
-                            muted
-                            playsInline
-                            preload="metadata"
-                            className={styles.tileImg}
-                          />
-                        ) : (
-                          <img
-                            src={resolvePhotoThumbSrc(photo)}
-                            alt={photo.fileName}
-                            loading="lazy"
-                            decoding="async"
-                            draggable={false}
-                            className={styles.tileImg}
-                            onError={() => {
-                              if (isVideoItem(photo)) {
-                                setVideoThumbFallbackIds((prev) =>
-                                  prev[photo.id] ? prev : { ...prev, [photo.id]: true },
-                                );
-                              }
-                            }}
-                          />
-                        )}
-                        {isVideoItem(photo) ? (
-                          <div
-                            className={styles.videoBadge}
-                            data-testid={`video-badge-${photo.id}`}
-                          >
-                            <Icon name="video" size={12} />
-                            <span>{photo.extension.toUpperCase()}</span>
-                          </div>
-                        ) : null}
-                        <div className={styles.tileLabel}>{photo.fileName}</div>
-                      </div>
-
-                      <div
-                        role="button"
-                        tabIndex={-1}
-                        aria-label="Pilih foto"
-                        data-tile-control="true"
-                        className={cx(
-                          styles.checkBadge,
-                          selected ? styles.checkBadgeVisible : styles.checkBadgeHover,
-                        )}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectToggle(photo.id);
-                        }}
-                        onKeyDown={onActivateKey(() => onSelectToggle(photo.id))}
-                      >
-                        {selected ? <Icon name="check" size={12} /> : null}
-                      </div>
-
-                      <div
-                        role="button"
-                        tabIndex={-1}
-                        aria-label={photo.isFavorite ? "Hapus favorit" : "Favoritkan"}
-                        data-tile-control="true"
-                        className={cx(styles.favPill, photo.isFavorite && styles.favPillActive)}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFavorite(photo.id, !photo.isFavorite);
-                        }}
-                        onKeyDown={onActivateKey(() =>
-                          onToggleFavorite(photo.id, !photo.isFavorite),
-                        )}
-                      >
-                        <Icon name={photo.isFavorite ? "heart-filled" : "heart"} size={14} />
-                      </div>
-                    </div>
-                  );
-                })}
+                {row.items.map((photo) => (
+                  <GridTile
+                    key={photo.id}
+                    photo={photo}
+                    width={layout.tileWidth}
+                    height={layout.tileHeight}
+                    selected={selectedSet.has(photo.id)}
+                    pressing={pressingPhotoId === photo.id}
+                    thumbFallback={Boolean(videoThumbFallbackIds[photo.id])}
+                    hasSelectionMode={selectedIds.length > 0}
+                    onThumbError={handleThumbError}
+                    onPointerDown={handleTilePointerDown}
+                    onPointerMove={handleTilePointerMove}
+                    onCancelLongPress={cancelLongPress}
+                    onClick={handleTileClick}
+                    {...(onOpenPhoto ? { onOpenPhoto } : {})}
+                    onContextPhoto={setCtxPhoto}
+                    onSelectToggle={onSelectToggle}
+                    onToggleFavorite={onToggleFavorite}
+                  />
+                ))}
               </div>
             );
           })}

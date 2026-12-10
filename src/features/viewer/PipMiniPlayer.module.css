@@ -1,0 +1,187 @@
+.pipRoot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: #05070b;
+  color: #f8fafc;
+  overflow: hidden;
+  user-select: none;
+  box-sizing: border-box;
+  --color-text-primary: #f8fafc;
+  --color-text-secondary: #d7dde8;
+  --color-text-muted: #b3bece;
+  --color-bg-track: rgba(255, 255, 255, 0.26);
+  --color-thumb-knob: #ffffff;
+  --color-border-subtle: rgba(255, 255, 255, 0.16);
+  --color-border-strong: rgba(255, 255, 255, 0.36);
+}
+
+.pipFloating {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: min(400px, calc(100vw - 32px));
+  height: auto;
+  z-index: 60;
+  border: none;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.videoEl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #05070b;
+}
+
+.topBar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, rgba(9, 11, 16, 0.84) 0%, transparent 100%);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.pipRoot:hover .topBar,
+.pipRoot:focus-within .topBar,
+.controlsVisible .topBar {
+  opacity: 1;
+}
+
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.appDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent, #2563eb);
+  flex-shrink: 0;
+}
+
+.titleText {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(248, 250, 252, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.iconBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(248, 250, 252, 0.88);
+  background: rgba(18, 22, 31, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.iconBtn:hover {
+  background: rgba(34, 41, 56, 0.92);
+  color: #ffffff;
+}
+
+.iconBtnActive {
+  background: var(--accent, #2563eb);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.bottomBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 10px 8px;
+  background: linear-gradient(0deg, rgba(9, 11, 16, 0.88) 0%, transparent 100%);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.pipRoot:hover .bottomBar,
+.pipRoot:focus-within .bottomBar,
+.controlsVisible .bottomBar {
+  opacity: 1;
+}
+
+.controlsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.controlsLeft {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timeText {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(248, 250, 252, 0.78);
+  letter-spacing: 0.01em;
+}
+
+.subtitleOverlay {
+  position: absolute;
+  left: 50%;
+  z-index: 5;
+  max-width: 90%;
+  padding: 3px 8px;
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+.loadingState {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: rgba(248, 250, 252, 0.72);
+  background: #090b10;
+}

@@ -59,7 +59,8 @@ export type IconName =
   | "skip-forward"
   | "chevrons-left"
   | "chevrons-right"
-  | "pip";
+  | "pip"
+  | "subtitles";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   grid: (
@@ -219,6 +220,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="2" y="3" width="14" height="12" rx="2" />
       <rect x="9" y="8" width="5.5" height="4.5" rx="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  subtitles: (
+    <>
+      <rect x="2" y="3.5" width="14" height="11" rx="2" />
+      <path d="M5 10.5h3M9.5 10.5h3.5M5 12.5h5" />
     </>
   ),
 };

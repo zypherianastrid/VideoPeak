@@ -1,10 +1,10 @@
 pub mod imaging;
 pub mod library;
 
-use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{error::AppResult, state::AppState};
+use crate::{error::{AppError, AppResult}, state::AppState};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,4 +111,216 @@ pub async fn reveal_main_window(app: AppHandle) -> AppResult<()> {
         let _ = win.set_focus();
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipWindowOptions {
+    pub photo_id: i64,
+    pub file_name: String,
+    pub current_time: f64,
+    pub playback_rate: f64,
+    pub playing: bool,
+    pub muted: bool,
+    pub loop_video: bool,
+    pub sub_track_id: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipSyncPayload {
+    pub photo_id: i64,
+    pub current_time: f64,
+    pub playing: bool,
+    pub muted: bool,
+    pub playback_rate: f64,
+    pub restore_main: bool,
+}
+
+fn percent_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        let ch = *byte;
+        if ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'.' | b'~') {
+            out.push(ch as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{ch:02X}");
+        }
+    }
+    out
+}
+
+pub(crate) fn compute_pip_window_geometry(
+    video_width: Option<u32>,
+    video_height: Option<u32>,
+    work_origin: (f64, f64),
+    work_size: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+    let ratio = match (video_width, video_height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => (w as f64 / h as f64).clamp(0.5, 2.5),
+        _ => 16.0 / 9.0,
+    };
+
+    let target_width = 432.0_f64.min((work_size.0 - 48.0).max(280.0));
+    let raw_height = (target_width / ratio).round();
+    let height = raw_height.clamp(160.0, 340.0);
+    let width = if (raw_height - height).abs() >= 1.0 {
+        (height * ratio).round().clamp(240.0, 640.0)
+    } else {
+        target_width.round()
+    };
+
+    let margin = 24.0;
+    let x = (work_origin.0 + work_size.0 - width - margin).max(work_origin.0 + 8.0);
+    let y = (work_origin.1 + work_size.1 - height - margin).max(work_origin.1 + 8.0);
+    ((x, y), (width, height))
+}
+
+fn build_pip_app_url(options: &PipWindowOptions) -> String {
+    let safe_time = if options.current_time.is_finite() && options.current_time >= 0.0 {
+        options.current_time
+    } else {
+        0.0
+    };
+    let safe_rate = if options.playback_rate.is_finite() && options.playback_rate > 0.0 {
+        options.playback_rate
+    } else {
+        1.0
+    };
+    let sub_param = options
+        .sub_track_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(percent_encode_component)
+        .unwrap_or_default();
+
+    format!(
+        "index.html?mode=pip&photoId={}&fileName={}&currentTime={:.3}&rate={:.3}&playing={}&muted={}&loop={}&subTrackId={}",
+        options.photo_id,
+        percent_encode_component(&options.file_name),
+        safe_time,
+        safe_rate,
+        options.playing,
+        options.muted,
+        options.loop_video,
+        sub_param,
+    )
+}
+
+/// Opens (or updates) MediaPeak's native always-on-top Picture-in-Picture mini-window
+/// so taskbar icon and window identity belong to MediaPeak instead of msedgewebview2.
+#[tauri::command]
+pub async fn open_pip_window(app: AppHandle, options: PipWindowOptions) -> AppResult<()> {
+    let title = format!("{} — MediaPeak", options.file_name);
+
+    let (work_origin, work_size) = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .map(|monitor| {
+            let scale = monitor.scale_factor().max(1.0);
+            let wa = monitor.work_area();
+            (
+                (wa.position.x as f64 / scale, wa.position.y as f64 / scale),
+                (wa.size.width as f64 / scale, wa.size.height as f64 / scale),
+            )
+        })
+        .unwrap_or(((0.0, 0.0), (1280.0, 720.0)));
+
+    let ((pos_x, pos_y), (win_w, win_h)) =
+        compute_pip_window_geometry(options.width, options.height, work_origin, work_size);
+
+    if let Some(existing) = app.get_webview_window("pip") {
+        let _ = existing.set_title(&title);
+        let _ = existing.set_always_on_top(true);
+        let _ = existing.set_size(tauri::LogicalSize::new(win_w, win_h));
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = app.emit_to("pip", "mediapeak://pip-update", &options);
+        return Ok(());
+    }
+
+    let pip_url = build_pip_app_url(&options);
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(&app, "pip", tauri::WebviewUrl::App(pip_url.into()))
+            .title(title)
+            .always_on_top(true)
+            .decorations(false)
+            .shadow(false)
+            .resizable(true)
+            .skip_taskbar(false)
+            .inner_size(win_w, win_h)
+            .min_inner_size(240.0, 136.0)
+            .position(pos_x, pos_y)
+            .background_color(tauri::window::Color(9, 11, 16, 255))
+            .visible(true)
+            .focused(true);
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone()).map_err(|e| {
+            AppError::Internal(format!("Failed to attach MediaPeak icon to PiP window: {e}"))
+        })?;
+    }
+
+    builder.build().map_err(|e| {
+        AppError::Internal(format!("Failed to create Picture-in-Picture window: {e}"))
+    })?;
+
+    Ok(())
+}
+
+/// Closes MediaPeak's Picture-in-Picture mini-window and optionally syncs playback back to main.
+#[tauri::command]
+pub async fn close_pip_window(app: AppHandle, sync: Option<PipSyncPayload>) -> AppResult<()> {
+    let restore_main = sync.as_ref().is_some_and(|s| s.restore_main);
+    if let Some(payload) = sync {
+        let _ = app.emit_to("main", "mediapeak://pip-closed", payload);
+    }
+    if restore_main {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.unminimize();
+            let _ = main_win.show();
+            let _ = main_win.set_focus();
+        }
+    }
+    if let Some(pip_win) = app.get_webview_window("pip") {
+        let _ = pip_win.close();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pip_geometry_preserves_landscape_aspect_and_fits_bottom_right() {
+        let ((x, y), (w, h)) =
+            compute_pip_window_geometry(Some(1920), Some(1080), (0.0, 0.0), (1920.0, 1032.0));
+        assert_eq!((w, h), (432.0, 243.0));
+        assert_eq!(x, 1920.0 - 432.0 - 24.0);
+        assert_eq!(y, 1032.0 - 243.0 - 24.0);
+    }
+
+    #[test]
+    fn pip_url_encodes_filename_and_subtitle_id() {
+        let url = build_pip_app_url(&PipWindowOptions {
+            photo_id: 42,
+            file_name: "clip 1 & 2.mkv".to_string(),
+            current_time: 12.5,
+            playback_rate: 1.25,
+            playing: true,
+            muted: false,
+            loop_video: true,
+            sub_track_id: Some("emb:0".to_string()),
+            width: Some(1280),
+            height: Some(720),
+        });
+        assert!(url.starts_with("index.html?mode=pip&photoId=42"));
+        assert!(url.contains("fileName=clip%201%20%26%202.mkv"));
+        assert!(url.contains("subTrackId=emb%3A0"));
+    }
 }

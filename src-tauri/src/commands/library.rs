@@ -7,6 +7,10 @@ use crate::error::{AppError, AppResult};
 use crate::library::db::{
     AlbumItem, LibraryFolder, PhotoDetail, PhotoItem, PhotoQuery, PhotoQueryResult,
 };
+use crate::library::file_assoc::{
+    get_file_association_status as get_file_assoc_status_sync,
+    register_current_exe_file_associations, FileAssociationStatus,
+};
 use crate::library::file_ops::{
     batch_rename_photos_sync, copy_photos_to_dir_sync, delete_photos_to_trash_sync,
     export_photo_copy_sync, move_photos_to_dir_sync, open_external_path_sync, rename_photo_sync,
@@ -15,11 +19,15 @@ use crate::library::file_ops::{
 use crate::library::indexer::{
     discover_pc_photo_roots, scan_folder_sync, scan_roots_for_photos_sync, ScanSummary,
 };
+use crate::library::subtitle::{
+    extract_video_subtitles, load_external_subtitle_track, SubtitleTrack,
+};
 use crate::library::thumbnail::{
     apply_exif_orientation, clear_cache_dir, decode_image_flex, get_cache_stats, CacheInfo,
 };
 use crate::state::AppState;
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub async fn add_library_folder(
@@ -253,6 +261,11 @@ pub async fn set_album_cover(
 
 #[tauri::command]
 pub async fn delete_photos(photo_ids: Vec<i64>, state: State<'_, AppState>) -> AppResult<usize> {
+    if let Ok(mut g) = state.image_path_cache.write() {
+        for id in &photo_ids {
+            g.remove(id);
+        }
+    }
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || delete_photos_to_trash_sync(&db, &photo_ids))
         .await
@@ -265,6 +278,9 @@ pub async fn rename_photo(
     new_name: String,
     state: State<'_, AppState>,
 ) -> AppResult<String> {
+    if let Ok(mut g) = state.image_path_cache.write() {
+        g.remove(&photo_id);
+    }
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         rename_photo_sync(&db, photo_id, &new_name).map(|p| p.to_string_lossy().to_string())
@@ -279,6 +295,11 @@ pub async fn batch_rename_photos(
     prefix: String,
     state: State<'_, AppState>,
 ) -> AppResult<usize> {
+    if let Ok(mut g) = state.image_path_cache.write() {
+        for id in &photo_ids {
+            g.remove(id);
+        }
+    }
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || batch_rename_photos_sync(&db, &photo_ids, &prefix))
         .await
@@ -305,6 +326,11 @@ pub async fn move_photos_to_dir(
     dest_dir: String,
     state: State<'_, AppState>,
 ) -> AppResult<usize> {
+    if let Ok(mut g) = state.image_path_cache.write() {
+        for id in &photo_ids {
+            g.remove(id);
+        }
+    }
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let dest = PathBuf::from(dest_dir);
@@ -337,6 +363,87 @@ pub async fn open_in_explorer(path: String) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_external_player(path: String, app: AppHandle) -> AppResult<()> {
+    let target = PathBuf::from(&path);
+    validate_safe_path(&target)?;
+    if !target.exists() {
+        return Err(AppError::NotFound(format!("Path does not exist: {path}")));
+    }
+    app.opener()
+        .open_path(target.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| AppError::Internal(format!("Failed to open external player: {e}")))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_video_subtitles(
+    photo_id: i64,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<SubtitleTrack>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let record = db.get_photo_path_record(photo_id)?;
+        extract_video_subtitles(&record.path)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn load_subtitle_file(path: String) -> AppResult<SubtitleTrack> {
+    let target = PathBuf::from(&path);
+    validate_safe_path(&target)?;
+    if !target.exists() || !target.is_file() {
+        return Err(AppError::NotFound(format!(
+            "Subtitle file does not exist: {path}"
+        )));
+    }
+    tokio::task::spawn_blocking(move || load_external_subtitle_track(&target))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn get_file_association_status() -> AppResult<FileAssociationStatus> {
+    tokio::task::spawn_blocking(get_file_assoc_status_sync)
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn register_file_associations() -> AppResult<FileAssociationStatus> {
+    tokio::task::spawn_blocking(register_current_exe_file_associations)
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn open_windows_default_apps(app: AppHandle) -> AppResult<FileAssociationStatus> {
+    let status = tokio::task::spawn_blocking(register_current_exe_file_associations)
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))??;
+
+    #[cfg(target_os = "windows")]
+    {
+        if app
+            .opener()
+            .open_url("ms-settings:defaultapps?registeredAppUser=MediaPeak", None::<&str>)
+            .is_err()
+        {
+            let _ = app
+                .opener()
+                .open_url("ms-settings:defaultapps", None::<&str>);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
+
+    Ok(status)
 }
 
 #[tauri::command]

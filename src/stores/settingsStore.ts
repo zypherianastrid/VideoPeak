@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  sanitizeSubtitleStyle,
+  type SubtitleStyleConfig,
+} from "../features/viewer/videoHelpers";
 import type { Language } from "../i18n/translations";
 import { readStoredJson, writeStoredJson } from "../lib/storage/prefsStorage";
 
@@ -96,6 +101,7 @@ interface SettingsState {
   defaultViewerZoom: "fit" | "100";
   defaultSlideshowSec: number;
   shortcuts: Record<ShortcutActionId, string>;
+  subtitleStyle: SubtitleStyleConfig;
   comparePhotoIds: readonly [number, number] | null;
 
   setLanguage: (lang: Language) => void;
@@ -103,6 +109,8 @@ interface SettingsState {
   setDefaultSlideshowSec: (sec: number) => void;
   updateShortcut: (id: ShortcutActionId, combo: string) => void;
   resetShortcuts: () => void;
+  updateSubtitleStyle: (patch: Partial<SubtitleStyleConfig>) => void;
+  resetSubtitleStyle: () => void;
   openCompare: (pair: readonly [number, number]) => void;
   closeCompare: () => void;
 }
@@ -112,6 +120,7 @@ interface PersistedSettings {
   defaultViewerZoom: "fit" | "100";
   defaultSlideshowSec: number;
   shortcuts: Record<ShortcutActionId, string>;
+  subtitleStyle?: SubtitleStyleConfig;
 }
 
 const SETTINGS_STORAGE_KEY = "mediapeak.settings.v1";
@@ -139,7 +148,13 @@ function loadInitialSettings(): PersistedSettings {
       }
     }
   }
-  return { language, defaultViewerZoom, defaultSlideshowSec, shortcuts };
+  return {
+    language,
+    defaultViewerZoom,
+    defaultSlideshowSec,
+    shortcuts,
+    subtitleStyle: sanitizeSubtitleStyle(saved?.subtitleStyle),
+  };
 }
 
 function saveSettingsState(s: SettingsState): void {
@@ -148,6 +163,7 @@ function saveSettingsState(s: SettingsState): void {
     defaultViewerZoom: s.defaultViewerZoom,
     defaultSlideshowSec: s.defaultSlideshowSec,
     shortcuts: s.shortcuts,
+    subtitleStyle: s.subtitleStyle,
   });
 }
 
@@ -158,6 +174,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   defaultViewerZoom: initialSettings.defaultViewerZoom,
   defaultSlideshowSec: initialSettings.defaultSlideshowSec,
   shortcuts: initialSettings.shortcuts,
+  subtitleStyle: initialSettings.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
   comparePhotoIds: null,
 
   setLanguage: (language) => {
@@ -180,6 +197,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   resetShortcuts: () => {
     set({ shortcuts: createDefaultShortcuts() });
+    saveSettingsState(get());
+  },
+  updateSubtitleStyle: (patch) => {
+    set((s) => ({
+      subtitleStyle: sanitizeSubtitleStyle({ ...s.subtitleStyle, ...patch }),
+    }));
+    saveSettingsState(get());
+  },
+  resetSubtitleStyle: () => {
+    set({ subtitleStyle: DEFAULT_SUBTITLE_STYLE });
     saveSettingsState(get());
   },
   openCompare: (comparePhotoIds) => set({ comparePhotoIds }),

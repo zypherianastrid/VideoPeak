@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Icon, TextField } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
 import type { PhotoDetail, PhotoItem } from "../../lib/ipc/library";
+import { isVideoItem } from "../../lib/ipc/mediaTypes";
 import { isTauriRuntime } from "../../lib/ipc/window";
 import { formatBytes, formatShortDate } from "./formatters";
 import styles from "./ViewerInfoPanel.module.css";
@@ -11,8 +12,21 @@ interface ViewerInfoPanelProps {
   photo: PhotoItem;
   detail: PhotoDetail | null;
   imageSrc: string;
+  videoMeta?: { width: number; height: number; duration: number } | null;
   onUpdateRating: (rating: number) => void;
   onUpdateTags: (tags: readonly string[]) => void;
+}
+
+function formatVideoDuration(sec: number | undefined): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
+  const total = Math.floor(sec);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 function buildCurvePath(bins: readonly number[], maxVal: number): string {
@@ -35,13 +49,22 @@ export function ViewerInfoPanel({
   photo,
   detail,
   imageSrc,
+  videoMeta = null,
   onUpdateRating,
   onUpdateTags,
 }: ViewerInfoPanelProps) {
+  const isVideo = isVideoItem(photo);
+  const displayWidth = isVideo && videoMeta && videoMeta.width > 0 ? videoMeta.width : photo.width;
+  const displayHeight =
+    isVideo && videoMeta && videoMeta.height > 0 ? videoMeta.height : photo.height;
   const [tagDraft, setTagDraft] = useState("");
   const [histPaths, setHistPaths] = useState<{ blue: string; warm: string } | null>(null);
 
   useEffect(() => {
+    if (isVideoItem(photo)) {
+      setHistPaths(null);
+      return;
+    }
     let active = true;
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -81,7 +104,7 @@ export function ViewerInfoPanel({
     return () => {
       active = false;
     };
-  }, [imageSrc]);
+  }, [imageSrc, photo]);
 
   const rating = detail?.rating ?? photo.rating;
   const tags = detail?.tags ?? [];
@@ -118,12 +141,26 @@ export function ViewerInfoPanel({
 
       <div className={styles.row}>
         <span className={styles.key}>Nama</span>
-        <span className={styles.val}>{photo.fileName}</span>
+        <span className={styles.valWrap} title={photo.fileName}>
+          {photo.fileName}
+        </span>
       </div>
+      {isVideo ? (
+        <>
+          <div className={styles.row}>
+            <span className={styles.key}>Format</span>
+            <span className={styles.val}>{photo.extension.toUpperCase()}</span>
+          </div>
+          <div className={styles.row}>
+            <span className={styles.key}>Durasi</span>
+            <span className={styles.val}>{formatVideoDuration(videoMeta?.duration)}</span>
+          </div>
+        </>
+      ) : null}
       <div className={styles.row}>
         <span className={styles.key}>Dimensi</span>
         <span className={styles.val}>
-          {photo.width} × {photo.height}
+          {displayWidth > 0 && displayHeight > 0 ? `${displayWidth} × ${displayHeight}` : "—"}
         </span>
       </div>
       <div className={styles.row}>
@@ -134,52 +171,57 @@ export function ViewerInfoPanel({
         <span className={styles.key}>Tanggal</span>
         <span className={styles.val}>{formatShortDate(photo.takenAt)}</span>
       </div>
-      <div className={styles.row}>
-        <span className={styles.key}>Kamera</span>
-        <span className={styles.val}>{photo.cameraModel ?? "—"}</span>
-      </div>
-      <div className={styles.row}>
-        <span className={styles.key}>Lensa</span>
-        <span className={styles.val}>{detail?.lensModel ?? "—"}</span>
-      </div>
-      <div className={styles.row}>
-        <span className={styles.key}>Eksposur</span>
-        <span className={styles.val}>
-          {exposureParts.length > 0 ? exposureParts.join(" · ") : "—"}
-        </span>
-      </div>
-      {detail?.gpsLat != null && detail.gpsLng != null ? (
-        <div className={styles.row}>
-          <span className={styles.key}>GPS</span>
-          <span
-            role="button"
-            tabIndex={0}
-            className={styles.gpsBtn}
-            onClick={handleOpenMap}
-            onKeyDown={onActivateKey(handleOpenMap)}
-          >
-            {detail.gpsLat.toFixed(4)}, {detail.gpsLng.toFixed(4)}
-          </span>
-        </div>
-      ) : null}
+      {!isVideo ? (
+        <>
+          <div className={styles.row}>
+            <span className={styles.key}>Kamera</span>
+            <span className={styles.val}>{photo.cameraModel ?? "—"}</span>
+          </div>
+          <div className={styles.row}>
+            <span className={styles.key}>Lensa</span>
+            <span className={styles.val}>{detail?.lensModel ?? "—"}</span>
+          </div>
+          <div className={styles.row}>
+            <span className={styles.key}>Eksposur</span>
+            <span className={styles.val}>
+              {exposureParts.length > 0 ? exposureParts.join(" · ") : "—"}
+            </span>
+          </div>
+          {detail?.gpsLat != null && detail.gpsLng != null ? (
+            <div className={styles.row}>
+              <span className={styles.key}>GPS</span>
+              <span
+                role="button"
+                tabIndex={0}
+                className={styles.gpsBtn}
+                onClick={handleOpenMap}
+                onKeyDown={onActivateKey(handleOpenMap)}
+              >
+                {detail.gpsLat.toFixed(4)}, {detail.gpsLng.toFixed(4)}
+              </span>
+            </div>
+          ) : null}
 
-      <div className={styles.sectionLabel}>Histogram</div>
-      <div className={styles.histBox}>
-        <svg viewBox="0 0 260 64" className={styles.histSvg} aria-hidden="true">
-          <path
-            d={
-              histPaths?.blue ?? "M0 64C20 20 40 10 70 40S110 60 140 28 190 5 220 38 245 52 260 64z"
-            }
-            fill="var(--color-accent)"
-            opacity="0.55"
-          />
-          <path
-            d={histPaths?.warm ?? "M0 64C30 36 60 22 90 46S140 50 170 18 230 28 260 64z"}
-            fill="#F2994A"
-            opacity="0.45"
-          />
-        </svg>
-      </div>
+          <div className={styles.sectionLabel}>Histogram</div>
+          <div className={styles.histBox}>
+            <svg viewBox="0 0 260 64" className={styles.histSvg} aria-hidden="true">
+              <path
+                d={
+                  histPaths?.blue ??
+                  "M0 64C20 20 40 10 70 40S110 60 140 28 190 5 220 38 245 52 260 64z"
+                }
+                fill="var(--color-accent)"
+                opacity="0.55"
+              />
+              <path
+                d={histPaths?.warm ?? "M0 64C30 36 60 22 90 46S140 50 170 18 230 28 260 64z"}
+                fill="#F2994A"
+                opacity="0.45"
+              />
+            </svg>
+          </div>
+        </>
+      ) : null}
 
       <div className={styles.sectionLabel}>Penilaian</div>
       <div className={styles.stars} role="radiogroup" aria-label="Penilaian bintang">

@@ -31,8 +31,8 @@ echo ==========================================
 echo   Build completed successfully!
 echo ==========================================
 echo Outputs:
-echo   - src-tauri\target\release\bundle\nsis\MediaPeak_0.2.0_x64-setup.exe
-echo   - src-tauri\target\release\bundle\msi\MediaPeak_0.2.0_x64_en-US.msi
+echo   - src-tauri\target\release\bundle\nsis\MediaPeak_0.2.2_x64-setup.exe
+echo   - src-tauri\target\release\bundle\msi\MediaPeak_0.2.2_x64_en-US.msi
 echo.
 if /i not "%~1"=="--no-pause" pause
 exit /b 0

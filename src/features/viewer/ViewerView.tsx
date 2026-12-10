@@ -123,6 +123,15 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const [videoMeta, setVideoMeta] = useState<{
+    width: number;
+    height: number;
+    duration: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setVideoMeta(null);
+  }, [activePhotoId]);
 
   const activePhoto = useMemo(
     () => photos.find((p) => p.id === activePhotoId) ?? detail ?? null,
@@ -137,7 +146,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
     const prev = photos[(idx - 1 + photos.length) % photos.length];
     const next = photos[(idx + 1) % photos.length];
     [prev, next].forEach((neighbor) => {
-      if (neighbor && neighbor.id !== activePhoto.id) {
+      if (neighbor && neighbor.id !== activePhoto.id && !isVideoItem(neighbor)) {
         const img = new Image();
         img.src = resolvePhotoFullSrc(neighbor, imageVersion);
       }
@@ -623,8 +632,10 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
               infoOpen={infoOpen}
               onToggleInfo={toggleInfo}
               onBack={closeViewer}
-              onOpenExternal={() => void libraryAdapter.openInExplorer(activePhoto.path)}
+              onOpenExternal={() => void libraryAdapter.openExternalPlayer(activePhoto.path)}
+              onOpenFolder={() => void libraryAdapter.openInExplorer(activePhoto.path)}
               onToggleFullscreen={() => setFullscreen(!fullscreen)}
+              onVideoMeta={setVideoMeta}
             />
           </div>
           {infoOpen ? (
@@ -632,6 +643,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
               photo={activePhoto}
               detail={detail}
               imageSrc={fullSrc}
+              videoMeta={videoMeta}
               onUpdateRating={(r) => void updateRating(r)}
               onUpdateTags={(t) => void updateTags(t)}
             />

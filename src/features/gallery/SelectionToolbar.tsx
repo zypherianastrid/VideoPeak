@@ -4,6 +4,7 @@ import styles from "./SelectionToolbar.module.css";
 
 interface SelectionToolbarProps {
   selectedCount: number;
+  hasSelectedVideo?: boolean;
   onFavoriteSelected: () => void;
   onAddToAlbum: () => void;
   onCopySelected: () => void;
@@ -18,6 +19,7 @@ interface SelectionToolbarProps {
 
 export function SelectionToolbar({
   selectedCount,
+  hasSelectedVideo = false,
   onFavoriteSelected,
   onAddToAlbum,
   onCopySelected,
@@ -58,7 +60,7 @@ export function SelectionToolbar({
         {t.gallery.toAlbum}
       </Button>
 
-      {selectedCount === 2 ? (
+      {selectedCount === 2 && !hasSelectedVideo ? (
         <Button
           variant="secondary"
           size="sm"
@@ -70,15 +72,17 @@ export function SelectionToolbar({
         </Button>
       ) : null}
 
-      <Button
-        variant="secondary"
-        size="sm"
-        icon="sliders"
-        testId="bulk-batch-edit-btn"
-        onClick={onBatchEditSelected}
-      >
-        {t.gallery.batchEdit}
-      </Button>
+      {!hasSelectedVideo ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          icon="sliders"
+          testId="bulk-batch-edit-btn"
+          onClick={onBatchEditSelected}
+        >
+          {t.gallery.batchEdit}
+        </Button>
+      ) : null}
 
       <Button variant="secondary" size="sm" icon="copy" onClick={onCopySelected}>
         {t.gallery.copy}

@@ -18,6 +18,7 @@ import {
 } from "../../components/ui";
 import type { PhotoItem, PhotoSortField } from "../../lib/ipc/library";
 import { libraryAdapter } from "../../lib/ipc/libraryAdapter";
+import { isVideoItem } from "../../lib/ipc/mediaTypes";
 import { isTauriRuntime } from "../../lib/ipc/window";
 import { useTranslation } from "../../i18n/useTranslation";
 import {
@@ -208,12 +209,15 @@ export function GalleryView({
       }
       if (action === "move") {
         const n = await libraryAdapter.movePhotos(selectedIds, dest);
-        pushToast({ title: `${n} foto dipindahkan`, tone: "success" });
+        pushToast({ title: `${n} ${selectionUnit} dipindahkan`, tone: "success" });
         await useLibraryStore.getState().refreshPhotos();
       } else {
         const n = await libraryAdapter.copyPhotos(selectedIds, dest);
         pushToast({
-          title: action === "export" ? `${n} foto diekspor` : `${n} foto disalin`,
+          title:
+            action === "export"
+              ? `${n} ${selectionUnit} diekspor`
+              : `${n} ${selectionUnit} disalin`,
           tone: "success",
         });
       }
@@ -249,6 +253,11 @@ export function GalleryView({
   };
 
   const isCollectionTab = !favoritesMode && selectedFolderId === null && selectedAlbumId === null;
+  const selectedIdSet = new Set(selectedIds);
+  const selectedItems = photos.filter((p) => selectedIdSet.has(p.id));
+  const hasSelectedVideo = selectedItems.some(isVideoItem);
+  const allSelectedVideo = selectedItems.length > 0 && selectedItems.every(isVideoItem);
+  const selectionUnit = allSelectedVideo ? "video" : hasSelectedVideo ? "item" : "foto";
 
   return (
     <div
@@ -478,9 +487,13 @@ export function GalleryView({
 
         <SelectionToolbar
           selectedCount={selectedIds.length}
+          hasSelectedVideo={hasSelectedVideo}
           onFavoriteSelected={() => {
             void bulkSetFavorite(true).then(() =>
-              pushToast({ title: `${selectedIds.length} foto difavoritkan`, tone: "success" }),
+              pushToast({
+                title: `${selectedIds.length} ${selectionUnit} difavoritkan`,
+                tone: "success",
+              }),
             );
           }}
           onAddToAlbum={() => setAlbumPickerOpen(true)}
@@ -547,7 +560,10 @@ export function GalleryView({
               onClick={() => {
                 void bulkRenameSelected(renamePrefix).then((count) => {
                   setRenameOpen(false);
-                  pushToast({ title: `${count} foto berhasil diubah namanya`, tone: "success" });
+                  pushToast({
+                    title: `${count} ${selectionUnit} berhasil diubah namanya`,
+                    tone: "success",
+                  });
                 });
               }}
             >
@@ -570,7 +586,7 @@ export function GalleryView({
       <Dialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Hapus foto ke Recycle Bin?"
+        title={`Hapus ${selectionUnit} ke Recycle Bin?`}
         testId="delete-confirm-dialog"
         footer={
           <>
@@ -584,7 +600,7 @@ export function GalleryView({
                 void deleteSelected().then((count) => {
                   setDeleteOpen(false);
                   pushToast({
-                    title: `${count} foto dipindahkan ke Recycle Bin`,
+                    title: `${count} ${selectionUnit} dipindahkan ke Recycle Bin`,
                     tone: "info",
                   });
                 });
@@ -595,7 +611,7 @@ export function GalleryView({
           </>
         }
       >
-        Foto yang dipilih akan dipindahkan ke Recycle Bin Windows dan dapat dipulihkan kapan saja.
+        Item yang dipilih akan dipindahkan ke Recycle Bin Windows dan dapat dipulihkan kapan saja.
       </Dialog>
 
       <Dialog
@@ -622,7 +638,7 @@ export function GalleryView({
                   void addSelectedToAlbum(album.id).then(() => {
                     setAlbumPickerOpen(false);
                     pushToast({
-                      title: `${selectedIds.length} foto ditambahkan ke "${album.name}"`,
+                      title: `${selectedIds.length} ${selectionUnit} ditambahkan ke "${album.name}"`,
                       tone: "success",
                     });
                   });

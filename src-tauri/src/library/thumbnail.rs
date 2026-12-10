@@ -320,10 +320,26 @@ mod win_video_thumb {
     }
 }
 
+fn has_ffmpeg() -> bool {
+    static FFMPEG_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FFMPEG_AVAILABLE.get_or_init(|| {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
 fn extract_video_thumbnail(source_path: &Path, max_edge: u32) -> Option<DynamicImage> {
     #[cfg(target_os = "windows")]
     if let Some(img) = win_video_thumb::extract_shell_thumbnail(source_path, max_edge) {
         return Some(img);
+    }
+
+    if !has_ffmpeg() {
+        return None;
     }
 
     let output = std::process::Command::new("ffmpeg")

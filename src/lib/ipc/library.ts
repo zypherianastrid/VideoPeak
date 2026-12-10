@@ -71,6 +71,34 @@ export interface AlbumItem {
   readonly createdAt: number;
 }
 
+export interface SubtitleCue {
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly text: string;
+}
+
+export interface SubtitleTrack {
+  readonly id: string;
+  readonly label: string;
+  readonly language: string;
+  readonly format: string;
+  readonly cues: readonly SubtitleCue[];
+}
+
+export interface FormatAssociationInfo {
+  readonly ext: string;
+  readonly kind: "image" | "video";
+  readonly registered: boolean;
+  readonly isDefault: boolean;
+}
+
+export interface FileAssociationStatus {
+  readonly totalCount: number;
+  readonly registeredCount: number;
+  readonly defaultCount: number;
+  readonly formats: readonly FormatAssociationInfo[];
+}
+
 export interface CacheInfo {
   readonly fileCount: number;
   readonly totalBytes: number;
@@ -229,6 +257,30 @@ export async function movePhotosToDir(
 
 export async function openInExplorer(path: string): Promise<void> {
   await invoke("open_in_explorer", { path });
+}
+
+export async function openExternalPlayer(path: string): Promise<void> {
+  await invoke("open_external_player", { path });
+}
+
+export async function getVideoSubtitles(photoId: number): Promise<readonly SubtitleTrack[]> {
+  return invoke<SubtitleTrack[]>("get_video_subtitles", { photoId });
+}
+
+export async function loadSubtitleFile(path: string): Promise<SubtitleTrack> {
+  return invoke<SubtitleTrack>("load_subtitle_file", { path });
+}
+
+export async function getFileAssociationStatus(): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("get_file_association_status");
+}
+
+export async function registerFileAssociations(): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("register_file_associations");
+}
+
+export async function openWindowsDefaultApps(): Promise<FileAssociationStatus> {
+  return invoke<FileAssociationStatus>("open_windows_default_apps");
 }
 
 export async function saveViewerTransform(

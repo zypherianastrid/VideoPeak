@@ -10,15 +10,21 @@ import {
   deleteAlbum,
   deletePhotos,
   exportPhotoCopy,
+  getFileAssociationStatus,
   getFullImageUrl,
   getPhotoDetail,
   getThumbnailUrl,
+  getVideoSubtitles,
   listAlbums,
   listLibraryFolders,
+  loadSubtitleFile,
   movePhotosToDir,
   openExternalPath,
+  openExternalPlayer,
   openInExplorer,
+  openWindowsDefaultApps,
   queryLibraryPhotos,
+  registerFileAssociations,
   removeFromAlbum,
   removeLibraryFolder,
   renameAlbum,
@@ -32,16 +38,20 @@ import {
   setPhotoTags,
   toggleFavorite,
   type AlbumItem,
+  type FileAssociationStatus,
   type LibraryFolder,
   type PhotoDetail,
   type PhotoItem,
   type PhotoQuery,
   type PhotoQueryResult,
   type ScanSummary,
+  type SubtitleTrack,
 } from "./library";
 import { DEMO_VIDEO_DATA_URI } from "./demoVideo";
-import { isVideoItem, makeVideoPosterDataUri } from "./mediaTypes";
+import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, isVideoItem, makeVideoPosterDataUri } from "./mediaTypes";
 import { isTauriRuntime } from "./window";
+
+let mockFileAssocRegistered = false;
 
 const DEMO_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
   ["#2B5876", "#4E4376"],
@@ -475,6 +485,72 @@ export const libraryAdapter = {
 
   async openInExplorer(path: string): Promise<void> {
     if (isTauriRuntime()) return openInExplorer(path);
+  },
+
+  async openExternalPlayer(path: string): Promise<void> {
+    if (isTauriRuntime()) return openExternalPlayer(path);
+  },
+
+  async getVideoSubtitles(photoId: number): Promise<readonly SubtitleTrack[]> {
+    if (isTauriRuntime()) return getVideoSubtitles(photoId);
+    const item = mockPhotos.find((p) => p.id === photoId);
+    if (!item || item.extension.toLowerCase() !== "mkv") return [];
+    return [
+      {
+        id: "mkv-2",
+        label: "Indonesia (IND)",
+        language: "ind",
+        format: "S_TEXT/ASS",
+        cues: [
+          { startSec: 0.05, endSec: 0.9, text: "Subtitel MKV aktif · Contoh dialog baris pertama" },
+          { startSec: 0.9, endSec: 1.5, text: "Dialog kedua pada klip video" },
+        ],
+      },
+    ];
+  },
+
+  async loadSubtitleFile(path: string): Promise<SubtitleTrack> {
+    if (isTauriRuntime()) return loadSubtitleFile(path);
+    const fileName = path.split(/[\\/]/).pop() ?? "custom.srt";
+    return {
+      id: `manual-${Date.now()}`,
+      label: `${fileName} · .SRT`,
+      language: "ext",
+      format: "SRT",
+      cues: [
+        { startSec: 0.05, endSec: 1.2, text: `Subtitel eksternal: ${fileName}` },
+      ],
+    };
+  },
+
+  async getFileAssociationStatus(): Promise<FileAssociationStatus> {
+    if (isTauriRuntime()) return getFileAssociationStatus();
+    const formats = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS].map((ext) => ({
+      ext,
+      kind: (VIDEO_EXTENSIONS as readonly string[]).includes(ext)
+        ? ("video" as const)
+        : ("image" as const),
+      registered: mockFileAssocRegistered,
+      isDefault: false,
+    }));
+    return {
+      totalCount: formats.length,
+      registeredCount: mockFileAssocRegistered ? formats.length : 0,
+      defaultCount: 0,
+      formats,
+    };
+  },
+
+  async registerFileAssociations(): Promise<FileAssociationStatus> {
+    if (isTauriRuntime()) return registerFileAssociations();
+    mockFileAssocRegistered = true;
+    return this.getFileAssociationStatus();
+  },
+
+  async openWindowsDefaultApps(): Promise<FileAssociationStatus> {
+    if (isTauriRuntime()) return openWindowsDefaultApps();
+    mockFileAssocRegistered = true;
+    return this.getFileAssociationStatus();
   },
 
   async getPhotoDetail(photoId: number): Promise<PhotoDetail> {

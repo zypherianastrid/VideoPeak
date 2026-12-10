@@ -15,7 +15,8 @@ import {
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
 import type { Language } from "../../i18n/translations";
 import { useTranslation } from "../../i18n/useTranslation";
-import { clearCache, getCacheInfo } from "../../lib/ipc/library";
+import { clearCache, getCacheInfo, type FileAssociationStatus } from "../../lib/ipc/library";
+import { libraryAdapter } from "../../lib/ipc/libraryAdapter";
 import { isTauriRuntime } from "../../lib/ipc/window";
 import { useLibraryStore } from "../../stores/libraryStore";
 import {
@@ -35,7 +36,9 @@ export function SettingsView() {
   const pushToast = useToastStore((s) => s.push);
 
   const [tab, setTab] = useState<SettingsTab>("appearance");
-  const [cacheLabel, setCacheLabel] = useState("412 MB");
+  const [cacheLabel, setCacheLabel] = useState(() => (isTauriRuntime() ? "Menghitung..." : "0.0 MB (0)"));
+  const [assocStatus, setAssocStatus] = useState<FileAssociationStatus | null>(null);
+  const [assocBusy, setAssocBusy] = useState(false);
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
 
   const themeMode = useThemeStore((s) => s.themeMode);
@@ -63,11 +66,23 @@ export function SettingsView() {
   const resetShortcuts = useSettingsStore((s) => s.resetShortcuts);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    void getCacheInfo().then((info) => {
-      const mb = (info.totalBytes / (1024 * 1024)).toFixed(1);
-      setCacheLabel(`${mb} MB (${info.fileCount})`);
-    });
+    const refreshAssocStatus = () => {
+      void libraryAdapter
+        .getFileAssociationStatus()
+        .then(setAssocStatus)
+        .catch(() => {});
+    };
+    refreshAssocStatus();
+    window.addEventListener("focus", refreshAssocStatus);
+    if (isTauriRuntime()) {
+      void getCacheInfo().then((info) => {
+        const mb = (info.totalBytes / (1024 * 1024)).toFixed(1);
+        setCacheLabel(`${mb} MB (${info.fileCount})`);
+      });
+    }
+    return () => {
+      window.removeEventListener("focus", refreshAssocStatus);
+    };
   }, []);
 
   useEffect(() => {
@@ -89,7 +104,7 @@ export function SettingsView() {
     if (isTauriRuntime()) {
       await clearCache();
     }
-    setCacheLabel("0 MB");
+    setCacheLabel("0.0 MB (0)");
     pushToast({ title: "Cache thumbnail dibersihkan", tone: "success" });
   };
 
@@ -106,6 +121,44 @@ export function SettingsView() {
       return;
     }
     await addFolder("D:\\Foto\\Baru");
+  };
+
+  const handleRegisterAssociations = async () => {
+    setAssocBusy(true);
+    try {
+      const status = await libraryAdapter.registerFileAssociations();
+      setAssocStatus(status);
+      pushToast({
+        title: `${status.registeredCount} format terdaftar ke asosiasi Windows`,
+        tone: "success",
+      });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : "Gagal mendaftarkan asosiasi file",
+        tone: "danger",
+      });
+    } finally {
+      setAssocBusy(false);
+    }
+  };
+
+  const handleOpenDefaultApps = async () => {
+    setAssocBusy(true);
+    try {
+      const status = await libraryAdapter.openWindowsDefaultApps();
+      setAssocStatus(status);
+      pushToast({
+        title: "Pengaturan Default Apps Windows dibuka",
+        tone: "info",
+      });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : "Gagal membuka Default Apps Windows",
+        tone: "danger",
+      });
+    } finally {
+      setAssocBusy(false);
+    }
   };
 
   const navItems: ReadonlyArray<{ id: SettingsTab; label: string; icon: IconName }> = [
@@ -246,34 +299,6 @@ export function SettingsView() {
                   ]}
                 />
               </div>
-
-              <div className={styles.subHeading}>{t.settings.library}</div>
-              <div className={styles.card}>
-                {folders.map((folder, idx) => (
-                  <div key={folder.id}>
-                    {idx > 0 ? <div className={styles.cardDivider} /> : null}
-                    <div className={styles.cardRow}>
-                      <span>{folder.path}</span>
-                      <IconButton
-                        icon="close"
-                        size="sm"
-                        ariaLabel={`Hapus ${folder.name}`}
-                        onClick={() => void removeFolder(folder.id)}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className={styles.libraryBar}>
-                <Button variant="secondary" icon="plus" onClick={() => void handleAddFolder()}>
-                  {t.gallery.addFolder}
-                </Button>
-                <div style={{ flex: 1 }} />
-                <span style={{ color: "var(--color-text-muted)" }}>Cache {cacheLabel}</span>
-                <Button variant="secondary" onClick={() => void handleClearCache()}>
-                  {t.settings.clearCache}
-                </Button>
-              </div>
             </>
           ) : tab === "library" ? (
             <>
@@ -349,15 +374,48 @@ export function SettingsView() {
                 />
               </div>
 
-              <div className={styles.row}>
-                <div>
-                  <div className={styles.label}>Asosiasi file Windows</div>
-                  <div className={styles.hint}>
-                    Atur MediaPeak sebagai penampil default di Windows Settings → Apps → Default
-                    apps
+              <div className={styles.assocCard} data-testid="settings-file-associations">
+                <div className={styles.assocHeader}>
+                  <div>
+                    <div className={styles.label}>Asosiasi file Windows</div>
+                    <div className={styles.hint}>
+                      Mendukung 33 format: 18 gambar (JPG, PNG, WebP, AVIF, SVG, GIF, ICO, BMP, TIFF,
+                      TGA, QOI) dan 15 video (MP4, MKV, WEBM, MOV, AVI, M4V, WMV, FLV, OGV, 3GP, TS,
+                      MPG).
+                    </div>
+                    <div className={styles.hint} style={{ marginTop: 4 }}>
+                      Windows 11 mengunci asosiasi aktif (UserChoice/UCPD), sehingga aplikasi tidak
+                      diizinkan mengganti default format lain secara diam-diam. Format baru otomatis
+                      memakai MediaPeak; format yang sudah terkunci dipilih lewat Pengaturan
+                      Windows.
+                    </div>
                   </div>
+                  <Badge variant="accent">
+                    {assocStatus
+                      ? `${assocStatus.registeredCount}/${assocStatus.totalCount} terdaftar · ${assocStatus.defaultCount} default`
+                      : "33 format didukung"}
+                  </Badge>
                 </div>
-                <Badge variant="accent">JPEG · PNG · WebP · GIF · SVG</Badge>
+                <div className={styles.assocActions}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={assocBusy}
+                    testId="settings-register-assoc-btn"
+                    onClick={() => void handleRegisterAssociations()}
+                  >
+                    Daftarkan Asosiasi (33 Format)
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={assocBusy}
+                    testId="settings-set-default-apps-btn"
+                    onClick={() => void handleOpenDefaultApps()}
+                  >
+                    Atur sebagai Default di Windows
+                  </Button>
+                </div>
               </div>
             </>
           ) : tab === "shortcuts" ? (
@@ -402,7 +460,7 @@ export function SettingsView() {
               <div className={styles.aboutCard}>
                 <MediaPeakWordmark height={40} />
                 <div data-testid="settings-about-version">
-                  <strong>MediaPeak v0.2.1</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
+                  <strong>MediaPeak v0.2.2</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
                 </div>
                 <div className={styles.hint}>
                   Penampil foto, pemutar video mode lanjutan &amp; editor non-destruktif yang cepat,
