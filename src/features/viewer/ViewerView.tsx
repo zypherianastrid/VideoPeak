@@ -536,7 +536,7 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
       id: "explorer",
       label: "Buka lokasi file",
       icon: "folder",
-      onSelect: () => void libraryAdapter.openInExplorer(activePhoto.path),
+      onSelect: () => void libraryAdapter.openInExplorer({ photoId: activePhoto.id }),
     },
     {
       id: "rename",
@@ -615,7 +615,10 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
     const canPrev = activeIdx > 0;
     const canNext = activeIdx >= 0 && activeIdx < photos.length - 1;
     return (
-      <div className={cx(styles.viewer, fullscreen && styles.fullscreen)} data-testid="viewer-view">
+      <div
+        className={cx(styles.viewer, styles.viewerVideo, fullscreen && styles.fullscreen)}
+        data-testid="viewer-view"
+      >
         <div className={styles.body}>
           <div className={styles.stageCol}>
             <VideoPlayer
@@ -632,8 +635,8 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
               infoOpen={infoOpen}
               onToggleInfo={toggleInfo}
               onBack={closeViewer}
-              onOpenExternal={() => void libraryAdapter.openExternalPlayer(activePhoto.path)}
-              onOpenFolder={() => void libraryAdapter.openInExplorer(activePhoto.path)}
+              onOpenExternal={() => void libraryAdapter.openExternalPlayer(activePhoto.id)}
+              onOpenFolder={() => void libraryAdapter.openInExplorer({ photoId: activePhoto.id })}
               onToggleFullscreen={() => setFullscreen(!fullscreen)}
               onVideoMeta={setVideoMeta}
             />

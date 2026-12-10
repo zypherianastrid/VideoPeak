@@ -1,12 +1,12 @@
 [package]
-name = "mediapeak"
-version = "0.2.2"
+name = "vistra"
+version = "0.3.0"
 description = "Fast, lightweight media viewer, video player and non-destructive photo editor for Windows"
-authors = ["MediaPeak"]
+authors = ["Vistra"]
 edition = "2021"
 
 [lib]
-name = "photopeak_lib"
+name = "vistra_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
@@ -16,9 +16,8 @@ e2e = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-store = "2"

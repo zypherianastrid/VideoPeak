@@ -61,13 +61,15 @@ interface PersistedTheme {
   reducedMotion: boolean;
 }
 
-const THEME_STORAGE_KEY = "mediapeak.theme.v1";
-const LEGACY_THEME_STORAGE_KEY = "photopeak.theme.v1";
+const THEME_STORAGE_KEY = "vistra.theme.v1";
+const LEGACY_MEDIAPEAK_THEME_KEY = "mediapeak.theme.v1";
+const LEGACY_PHOTOPEAK_THEME_KEY = "photopeak.theme.v1";
 
 function loadInitialTheme(): PersistedTheme {
   const saved =
     readStoredJson<PersistedTheme>(THEME_STORAGE_KEY) ??
-    readStoredJson<PersistedTheme>(LEGACY_THEME_STORAGE_KEY);
+    readStoredJson<PersistedTheme>(LEGACY_MEDIAPEAK_THEME_KEY) ??
+    readStoredJson<PersistedTheme>(LEGACY_PHOTOPEAK_THEME_KEY);
   const themeCustomized = saved?.themeCustomized === true;
   const themeMode: ThemeMode =
     themeCustomized &&

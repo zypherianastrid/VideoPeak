@@ -432,7 +432,7 @@ export function PipMiniPlayer({
   );
 }
 
-/** Dedicated root component rendered when MediaPeak opens a native `mode=pip` Tauri window. */
+/** Dedicated root component rendered when Vistra opens a native `mode=pip` Tauri window. */
 export function PipWindowApp() {
   useThemeSync();
 
@@ -440,7 +440,7 @@ export function PipWindowApp() {
     return (
       parsePipQueryParams() ?? {
         photoId: 0,
-        fileName: "MediaPeak",
+        fileName: "Vistra",
         currentTime: 0,
         playbackRate: 1,
         playing: false,

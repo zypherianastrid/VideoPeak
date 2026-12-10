@@ -7,6 +7,7 @@ use image::ImageFormat;
 use crate::error::{AppError, AppResult};
 use crate::library::db::{LibraryDb, PhotoItem};
 use crate::library::indexer::{is_supported_media, DEFAULT_THUMB_MAX_EDGE};
+use crate::library::path_util::{canonicalize_clean, normalize_windows_path};
 use crate::library::thumbnail::{apply_exif_orientation, get_or_create_thumbnail};
 use crate::metadata::extract_metadata;
 
@@ -330,7 +331,7 @@ pub fn open_external_path_sync(
     cache_dir: &Path,
     file_path: &Path,
 ) -> AppResult<PhotoItem> {
-    let canonical = fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
+    let canonical = canonicalize_clean(file_path);
     if !canonical.is_file() || !is_supported_media(&canonical) {
         return Err(AppError::InvalidPath(format!(
             "Unsupported or missing image file: {}",
@@ -379,8 +380,8 @@ pub fn set_wallpaper_sync(db: &LibraryDb, photo_id: i64) -> AppResult<()> {
         const SPIF_UPDATEINIFILE: u32 = 0x01;
         const SPIF_SENDCHANGE: u32 = 0x02;
 
-        let wide: Vec<u16> = record
-            .path
+        let clean_wallpaper_path = normalize_windows_path(&record.path);
+        let wide: Vec<u16> = clean_wallpaper_path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))

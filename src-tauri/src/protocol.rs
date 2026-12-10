@@ -118,6 +118,7 @@ pub fn sniff_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
 }
 
 const MAX_RANGE_CHUNK_BYTES: u64 = 1024 * 1024;
+const MAX_NON_RANGE_FULL_READ_BYTES: u64 = 32 * 1024 * 1024;
 
 fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     let clean = header.trim();
@@ -260,6 +261,21 @@ pub fn resolve_protocol_response_cached(
                     total_size,
                 });
             }
+            if total_size > 0 && (is_supported_video(&path) || total_size > MAX_NON_RANGE_FULL_READ_BYTES) {
+                let end = (MAX_RANGE_CHUNK_BYTES - 1).min(total_size - 1);
+                let chunk_len = (end + 1) as usize;
+                let mut file = File::open(&path)?;
+                let mut bytes = vec![0u8; chunk_len];
+                file.read_exact(&mut bytes)?;
+                let mime_type = mime_from_path(&path);
+                return Ok(ProtocolRangePayload {
+                    status: 206,
+                    mime_type,
+                    bytes,
+                    content_range: Some(format!("bytes 0-{end}/{total_size}")),
+                    total_size,
+                });
+            }
             let bytes = fs::read(&path)?;
             let mime_type =
                 sniff_mime_from_bytes(&bytes).unwrap_or_else(|| mime_from_path(&path));
@@ -317,5 +333,30 @@ mod tests {
         assert_eq!(resp.total_size, 16);
         assert_eq!(resp.mime_type, "video/mp4");
         assert_eq!(resp.bytes, b"456789");
+    }
+
+    #[test]
+    fn non_range_video_request_returns_capped_206_chunk() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("media");
+        fs::create_dir_all(&folder).unwrap();
+        let vid = folder.join("big.mp4");
+        let big_len = (MAX_RANGE_CHUNK_BYTES as usize) + 4096;
+        fs::write(&vid, vec![0xABu8; big_len]).unwrap();
+
+        let db = LibraryDb::open(&dir.path().join("test.db")).unwrap();
+        let f = db.add_folder(&folder).unwrap();
+        let meta = extract_metadata(&vid).unwrap();
+        let id = db.upsert_photo(f.id, &vid, &meta, None).unwrap();
+
+        let resp =
+            resolve_protocol_response_with_range(&db, dir.path(), &format!("/image/{id}"), None)
+                .unwrap();
+        assert_eq!(resp.status, 206);
+        assert_eq!(resp.bytes.len(), MAX_RANGE_CHUNK_BYTES as usize);
+        assert_eq!(
+            resp.content_range.as_deref(),
+            Some(format!("bytes 0-{}/{}", MAX_RANGE_CHUNK_BYTES - 1, big_len).as_str())
+        );
     }
 }

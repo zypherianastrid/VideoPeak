@@ -16,7 +16,7 @@ import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
 import type { PhotoItem } from "../../lib/ipc/library";
 import { resolvePhotoThumbSrc } from "../../lib/ipc/libraryAdapter";
 import { isVideoItem } from "../../lib/ipc/mediaTypes";
-import type { GridAspectRatio, GridDensity } from "../../stores/libraryStore";
+import type { DateGroupingMode, GridAspectRatio, GridDensity } from "../../stores/libraryStore";
 import {
   buildVirtualLayout,
   findStickyHeaderForScroll,
@@ -45,9 +45,17 @@ interface VirtualizedDateGridProps {
   onToggleFavorite: (photoId: number, next: boolean) => void;
   onOpenPhoto?: (photo: PhotoItem) => void;
   onRequestDeleteSelected: () => void;
-  onOpenInExplorer: (path: string) => void;
+  onOpenInExplorer: (photoId: number) => void;
   onScrubberSync?: (stops: readonly ScrubberStop[], activeGroupKey: string) => void;
   onLoadMore?: () => void;
+  groupingMode?: DateGroupingMode;
+  scrollContextKey?: string;
+  initialScrollTop?: number;
+  onScrollOffsetChange?: (top: number) => void;
+  hasActiveFilters?: boolean;
+  onResetFilters?: () => void;
+  onAddFolder?: () => void;
+  onScanPc?: () => void;
 }
 
 interface MarqueeBox {
@@ -55,6 +63,18 @@ interface MarqueeBox {
   startY: number;
   curX: number;
   curY: number;
+}
+
+function formatVideoDurationBadge(durationMs: number | null | undefined, ext: string): string {
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return ext.toUpperCase();
+  }
+  const totalSec = Math.max(1, Math.round(durationMs / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
 function formatGroupCount(items: readonly PhotoItem[]): string {
@@ -117,6 +137,7 @@ const GridTile = memo(function GridTile({
         role="button"
         tabIndex={0}
         aria-pressed={selected}
+        aria-selected={selected}
         aria-label={photo.fileName}
         data-photo-tile="true"
         data-testid={`photo-tile-${photo.id}`}
@@ -169,7 +190,7 @@ const GridTile = memo(function GridTile({
         {video ? (
           <div className={styles.videoBadge} data-testid={`video-badge-${photo.id}`}>
             <Icon name="video" size={12} />
-            <span>{photo.extension.toUpperCase()}</span>
+            <span>{formatVideoDurationBadge(photo.durationMs, photo.extension)}</span>
           </div>
         ) : null}
         <div
@@ -239,6 +260,14 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   onOpenInExplorer,
   onScrubberSync,
   onLoadMore,
+  groupingMode = "auto",
+  scrollContextKey,
+  initialScrollTop = 0,
+  onScrollOffsetChange,
+  hasActiveFilters = false,
+  onResetFilters,
+  onAddFolder,
+  onScanPc,
 }: VirtualizedDateGridProps) {
   const [viewportWidth, setViewportWidth] = useState(960);
   const [viewportHeight, setViewportHeight] = useState(640);
@@ -250,6 +279,9 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
   const rafScrollRef = useRef<number | null>(null);
   const pendingScrollTopRef = useRef(0);
   const longPressTimerRef = useRef<number | null>(null);
+  const restoredContextRef = useRef<string | null>(null);
+  const onScrollOffsetChangeRef = useRef(onScrollOffsetChange);
+  onScrollOffsetChangeRef.current = onScrollOffsetChange;
   const longPressOriginRef = useRef<{ photoId: number; x: number; y: number } | null>(null);
   const suppressClickPhotoIdRef = useRef<number | null>(null);
   const lastSyncedScrubberRef = useRef<{
@@ -296,7 +328,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     };
   }, []);
 
-  const groups = useMemo(() => groupPhotosByDate(photos), [photos]);
+  const groups = useMemo(() => groupPhotosByDate(photos, groupingMode), [photos, groupingMode]);
   const groupCountLabelMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const g of groups) {
@@ -323,6 +355,18 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
     () => findStickyHeaderForScroll(layout.rows, groups, scrollTop),
     [layout.rows, scrollTop, groups],
   );
+
+  useLayoutEffect(() => {
+    const key = scrollContextKey ?? "__default__";
+    const el = scrollContainerRef.current;
+    if (!el || restoredContextRef.current === key || photos.length === 0) return;
+    restoredContextRef.current = key;
+    if (initialScrollTop > 0) {
+      el.scrollTop = initialScrollTop;
+      pendingScrollTopRef.current = el.scrollTop;
+      setScrollTop(el.scrollTop);
+    }
+  }, [scrollContextKey, initialScrollTop, photos.length, layout.totalHeight, scrollContainerRef]);
 
   useLayoutEffect(() => {
     if (!stickyGroup) return;
@@ -484,7 +528,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
         id: "explorer",
         label: "Buka lokasi file",
         icon: "folder",
-        onSelect: () => onOpenInExplorer(ctxPhoto.path),
+        onSelect: () => onOpenInExplorer(ctxPhoto.id),
       },
       { id: "sep", separator: true },
       {
@@ -515,11 +559,49 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
       return <div ref={scrollContainerRef} className={styles.container} />;
     }
     return (
-      <div ref={scrollContainerRef} className={styles.emptyState}>
+      <div
+        ref={scrollContainerRef}
+        className={styles.emptyState}
+        data-testid="gallery-empty-state"
+      >
         <Icon name="grid" size={32} />
-        <div className={styles.groupTitle}>Tidak ada media</div>
+        <div className={styles.groupTitle}>
+          {hasActiveFilters ? "Tidak ada media yang cocok" : "Tidak ada media"}
+        </div>
         <div className={styles.groupCount}>
-          Tambahkan folder sumber atau ubah filter pencarian Anda.
+          {hasActiveFilters
+            ? "Tidak ditemukan foto atau video dengan filter saat ini."
+            : "Tambahkan folder sumber atau pindai perangkat untuk mengindeks media."}
+        </div>
+        <div className={styles.emptyActions}>
+          {hasActiveFilters && onResetFilters ? (
+            <Button
+              variant="primary"
+              icon="rotate-ccw"
+              testId="gallery-empty-reset-btn"
+              onClick={onResetFilters}
+            >
+              Reset filter
+            </Button>
+          ) : (
+            <>
+              {onScanPc ? (
+                <Button variant="secondary" icon="search" onClick={onScanPc}>
+                  Pindai semua folder PC
+                </Button>
+              ) : null}
+              {onAddFolder ? (
+                <Button
+                  variant="primary"
+                  icon="plus"
+                  testId="gallery-empty-add-folder-btn"
+                  onClick={onAddFolder}
+                >
+                  Tambah folder
+                </Button>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
     );
@@ -550,6 +632,7 @@ export const VirtualizedDateGrid = memo(function VirtualizedDateGrid({
             rafScrollRef.current = window.requestAnimationFrame(() => {
               rafScrollRef.current = null;
               setScrollTop(pendingScrollTopRef.current);
+              onScrollOffsetChangeRef.current?.(pendingScrollTopRef.current);
             });
           }
         }}

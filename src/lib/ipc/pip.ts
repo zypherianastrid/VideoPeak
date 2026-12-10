@@ -68,17 +68,17 @@ export async function onPipClosed(
   handler: (payload: PipSyncPayload) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen<PipSyncPayload>("mediapeak://pip-closed", (e) => handler(e.payload));
+  return listen<PipSyncPayload>("vistra://pip-closed", (e) => handler(e.payload));
 }
 
 export async function onPipUpdate(
   handler: (options: PipWindowOptions) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen<PipWindowOptions>("mediapeak://pip-update", (e) => handler(e.payload));
+  return listen<PipWindowOptions>("vistra://pip-update", (e) => handler(e.payload));
 }
 
 export async function onPipDestroyed(handler: () => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen("mediapeak://pip-destroyed", () => handler());
+  return listen("vistra://pip-destroyed", () => handler());
 }

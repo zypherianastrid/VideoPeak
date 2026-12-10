@@ -3,11 +3,12 @@ use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::error::{AppError, AppResult};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleCue {
     pub start_sec: f64,
@@ -15,7 +16,7 @@ pub struct SubtitleCue {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtitleTrack {
     pub id: String,
@@ -23,6 +24,19 @@ pub struct SubtitleTrack {
     pub language: String,
     pub format: String,
     pub cues: Vec<SubtitleCue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoChapter {
+    pub title: String,
+    pub start_sec: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedMediaExtras {
+    tracks: Vec<SubtitleTrack>,
+    chapters: Vec<VideoChapter>,
 }
 
 const ID_EBML: u32 = 0x1A45_DFA3;
@@ -43,6 +57,12 @@ const ID_BLOCK_GROUP: u32 = 0xA0;
 const ID_BLOCK: u32 = 0xA1;
 const ID_BLOCK_DURATION: u32 = 0x9B;
 const ID_SIMPLE_BLOCK: u32 = 0xA3;
+const ID_CHAPTERS: u32 = 0x1043_A770;
+const ID_EDITION_ENTRY: u32 = 0x45B9;
+const ID_CHAPTER_ATOM: u32 = 0xB6;
+const ID_CHAPTER_TIME_START: u32 = 0x91;
+const ID_CHAPTER_DISPLAY: u32 = 0x80;
+const ID_CHAP_STRING: u32 = 0x85;
 
 #[derive(Debug, Clone)]
 struct MkvSubTrackMeta {
@@ -347,13 +367,122 @@ fn parse_block_header(buf: &[u8]) -> Option<(u64, i16, usize)> {
     Some((track_num, rel_tc, vlen + 3))
 }
 
-fn parse_mkv_subtitles(path: &Path) -> Vec<SubtitleTrack> {
+fn parse_chapter_display(buf: &[u8]) -> Option<String> {
+    let mut pos = 0usize;
+    while pos < buf.len() {
+        let mut slice = &buf[pos..];
+        let before = slice.len();
+        let id = read_vint_id(&mut slice)?;
+        let (sz, unk) = read_vint_size(&mut slice)?;
+        pos += before - slice.len();
+        if unk || pos + (sz as usize) > buf.len() {
+            break;
+        }
+        let body = &buf[pos..pos + (sz as usize)];
+        pos += sz as usize;
+        if id == ID_CHAP_STRING {
+            let clean = String::from_utf8_lossy(body)
+                .trim_matches('\0')
+                .trim()
+                .to_string();
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+fn parse_chapter_atom(buf: &[u8], out: &mut Vec<VideoChapter>) {
+    let mut pos = 0usize;
+    let mut start_ns: Option<u64> = None;
+    let mut title: Option<String> = None;
+    while pos < buf.len() {
+        let mut slice = &buf[pos..];
+        let before = slice.len();
+        let Some(id) = read_vint_id(&mut slice) else {
+            break;
+        };
+        let Some((sz, unk)) = read_vint_size(&mut slice) else {
+            break;
+        };
+        pos += before - slice.len();
+        if unk || pos + (sz as usize) > buf.len() {
+            break;
+        }
+        let body = &buf[pos..pos + (sz as usize)];
+        pos += sz as usize;
+        match id {
+            ID_CHAPTER_TIME_START => start_ns = Some(read_uint_be(body)),
+            ID_CHAPTER_DISPLAY => {
+                if title.is_none() {
+                    title = parse_chapter_display(body);
+                }
+            }
+            ID_CHAPTER_ATOM => parse_chapter_atom(body, out),
+            _ => {}
+        }
+    }
+    if let Some(ns) = start_ns {
+        out.push(VideoChapter {
+            title: title.unwrap_or_else(|| format!("Chapter {}", out.len() + 1)),
+            start_sec: (ns as f64) / 1_000_000_000.0,
+        });
+    }
+}
+
+fn parse_chapters_element(buf: &[u8]) -> Vec<VideoChapter> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < buf.len() {
+        let mut slice = &buf[pos..];
+        let before = slice.len();
+        let Some(id) = read_vint_id(&mut slice) else {
+            break;
+        };
+        let Some((sz, unk)) = read_vint_size(&mut slice) else {
+            break;
+        };
+        pos += before - slice.len();
+        if unk || pos + (sz as usize) > buf.len() {
+            break;
+        }
+        let body = &buf[pos..pos + (sz as usize)];
+        pos += sz as usize;
+        if id == ID_EDITION_ENTRY {
+            let mut epos = 0usize;
+            while epos < body.len() {
+                let mut eslice = &body[epos..];
+                let ebefore = eslice.len();
+                let Some(eid) = read_vint_id(&mut eslice) else {
+                    break;
+                };
+                let Some((esz, eunk)) = read_vint_size(&mut eslice) else {
+                    break;
+                };
+                epos += ebefore - eslice.len();
+                if eunk || epos + (esz as usize) > body.len() {
+                    break;
+                }
+                let ebody = &body[epos..epos + (esz as usize)];
+                epos += esz as usize;
+                if eid == ID_CHAPTER_ATOM {
+                    parse_chapter_atom(ebody, &mut out);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+    out
+}
+
+fn parse_mkv_subtitles_and_chapters(path: &Path) -> (Vec<SubtitleTrack>, Vec<VideoChapter>) {
     let Ok(file) = File::open(path) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
     if file_len == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let mut r = BufReader::with_capacity(64 * 1024, file);
@@ -393,13 +522,14 @@ fn parse_mkv_subtitles(path: &Path) -> Vec<SubtitleTrack> {
         }
     }
     if !found_segment {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let mut timecode_scale_ns: u64 = 1_000_000; // default 1 ms per tick
     let mut sub_tracks: Vec<MkvSubTrackMeta> = Vec::new();
     let mut sub_track_map: HashMap<u64, usize> = HashMap::new();
     let mut track_cues: Vec<Vec<(f64, Option<f64>, String)>> = Vec::new();
+    let mut chapters: Vec<VideoChapter> = Vec::new();
 
     while let Ok(pos) = r.stream_position() {
         if pos >= segment_end {
@@ -434,10 +564,11 @@ fn parse_mkv_subtitles(path: &Path) -> Vec<SubtitleTrack> {
                     for (idx, tr) in sub_tracks.iter().enumerate() {
                         sub_track_map.insert(tr.track_number, idx);
                     }
-                    // If container has zero text subtitle tracks, no need to scan clusters
-                    if sub_tracks.is_empty() {
-                        return Vec::new();
-                    }
+                }
+            }
+            ID_CHAPTERS if !is_unk && sz <= 4 * 1024 * 1024 => {
+                if let Some(buf) = read_exact_vec(&mut r, sz as usize) {
+                    chapters = parse_chapters_element(&buf);
                 }
             }
             ID_CLUSTER if !sub_tracks.is_empty() => {
@@ -652,7 +783,7 @@ fn parse_mkv_subtitles(path: &Path) -> Vec<SubtitleTrack> {
             cues,
         });
     }
-    result
+    (result, chapters)
 }
 
 fn parse_timestamp_to_sec(raw: &str) -> Option<f64> {
@@ -796,58 +927,141 @@ fn find_sidecar_subtitles(video_path: &Path) -> Vec<SubtitleTrack> {
         return Vec::new();
     };
     let stem_lower = stem.to_ascii_lowercase();
-    let Ok(entries) = fs::read_dir(parent) else {
-        return Vec::new();
-    };
+    let search_dirs = [
+        parent.to_path_buf(),
+        parent.join("Subs"),
+        parent.join("Subtitles"),
+        parent.join("subs"),
+        parent.join("subtitles"),
+    ];
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut tracks = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if !p.is_file() {
-            continue;
-        }
-        let ext = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa") {
-            continue;
-        }
-        let fstem = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let matches_stem = fstem == stem_lower || fstem.starts_with(&format!("{stem_lower}."));
-        if !matches_stem {
-            continue;
-        }
-        let key = p.to_string_lossy().to_string();
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&p) else {
+    for dir in search_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        let cues = parse_subtitle_cues_by_ext(&ext, &raw);
-        if cues.is_empty() {
-            continue;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa") {
+                continue;
+            }
+            let fstem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let matches_stem =
+                fstem == stem_lower || fstem.starts_with(&format!("{stem_lower}."));
+            if !matches_stem {
+                continue;
+            }
+            #[cfg(windows)]
+            let key = p.to_string_lossy().to_ascii_lowercase();
+            #[cfg(not(windows))]
+            let key = p.to_string_lossy().to_string();
+            if !seen.insert(key) {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let cues = parse_subtitle_cues_by_ext(&ext, &raw);
+            if cues.is_empty() {
+                continue;
+            }
+            let lang_suffix = fstem
+                .strip_prefix(&format!("{stem_lower}."))
+                .unwrap_or("ext")
+                .to_uppercase();
+            tracks.push(SubtitleTrack {
+                id: format!("sidecar-{}", tracks.len()),
+                label: format!("Eksternal ({lang_suffix}) · .{}", ext),
+                language: lang_suffix,
+                format: ext.to_ascii_uppercase(),
+                cues,
+            });
         }
-        let lang_suffix = fstem
-            .strip_prefix(&format!("{stem_lower}."))
-            .unwrap_or("ext")
-            .to_uppercase();
-        tracks.push(SubtitleTrack {
-            id: format!("sidecar-{}", tracks.len()),
-            label: format!("Eksternal ({lang_suffix}) · .{}", ext),
-            language: lang_suffix,
-            format: ext.to_ascii_uppercase(),
-            cues,
-        });
     }
     tracks
+}
+
+fn subtitle_cache_key(video_path: &Path) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(video_path.to_string_lossy().as_bytes());
+    if let Ok(meta) = fs::metadata(video_path) {
+        hasher.update(meta.len().to_le_bytes());
+        let mod_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        hasher.update(mod_ns.to_le_bytes());
+    }
+    if let Some(parent) = video_path.parent() {
+        for sub_dir in [parent.to_path_buf(), parent.join("Subs"), parent.join("Subtitles")] {
+            if let Ok(entries) = fs::read_dir(sub_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                        if matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "srt" | "vtt" | "ass" | "ssa"
+                        ) {
+                            hasher.update(p.to_string_lossy().as_bytes());
+                            if let Ok(m) = entry.metadata() {
+                                hasher.update(m.len().to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let digest = hasher.finalize();
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+fn extract_bundle_cached(video_path: &Path, cache_dir: &Path) -> AppResult<CachedMediaExtras> {
+    let clean = crate::library::path_util::normalize_windows_path(video_path);
+    let key = subtitle_cache_key(&clean);
+    let sub_cache_dir = cache_dir.join("subtitles");
+    let cache_file = sub_cache_dir.join(format!("{key}.json"));
+    if let Ok(raw) = fs::read_to_string(&cache_file) {
+        if let Ok(parsed) = serde_json::from_str::<CachedMediaExtras>(&raw) {
+            return Ok(parsed);
+        }
+    }
+
+    let ext = clean
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let (mut tracks, chapters) = if ext == "mkv" || ext == "webm" {
+        parse_mkv_subtitles_and_chapters(&clean)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    tracks.extend(find_sidecar_subtitles(&clean));
+
+    let bundle = CachedMediaExtras { tracks, chapters };
+    if fs::create_dir_all(&sub_cache_dir).is_ok() {
+        if let Ok(json) = serde_json::to_string(&bundle) {
+            let _ = fs::write(&cache_file, json);
+        }
+    }
+    Ok(bundle)
 }
 
 /// Extracts embedded subtitle tracks from MKV/WebM files and any matching sidecar SRT/VTT/ASS files.
@@ -858,13 +1072,27 @@ pub fn extract_video_subtitles(video_path: &Path) -> AppResult<Vec<SubtitleTrack
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
 
-    let mut tracks = if ext == "mkv" || ext == "webm" {
-        parse_mkv_subtitles(video_path)
+    let (mut tracks, _) = if ext == "mkv" || ext == "webm" {
+        parse_mkv_subtitles_and_chapters(video_path)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     tracks.extend(find_sidecar_subtitles(video_path));
     Ok(tracks)
+}
+
+pub fn extract_video_subtitles_cached(
+    video_path: &Path,
+    cache_dir: &Path,
+) -> AppResult<Vec<SubtitleTrack>> {
+    Ok(extract_bundle_cached(video_path, cache_dir)?.tracks)
+}
+
+pub fn extract_video_chapters_cached(
+    video_path: &Path,
+    cache_dir: &Path,
+) -> AppResult<Vec<VideoChapter>> {
+    Ok(extract_bundle_cached(video_path, cache_dir)?.chapters)
 }
 
 #[cfg(test)]
@@ -1000,5 +1228,47 @@ mod tests {
         let bad = dir.path().join("notes.txt");
         fs::write(&bad, "not a subtitle").expect("write txt");
         assert!(load_external_subtitle_track(&bad).is_err());
+    }
+
+    #[test]
+    fn caches_extracted_subtitles_and_chapters_and_scans_subs_folder() {
+        let dir = TempDir::new().unwrap();
+        let cache = dir.path().join("cache");
+        let vid = dir.path().join("anime.mp4");
+        let subs_dir = dir.path().join("Subs");
+        fs::create_dir_all(&subs_dir).unwrap();
+        fs::write(&vid, b"dummy").unwrap();
+        fs::write(
+            subs_dir.join("anime.en.srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nSubfolder cue\n",
+        )
+        .unwrap();
+
+        let tracks = extract_video_subtitles_cached(&vid, &cache).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].cues[0].text, "Subfolder cue");
+        let sub_cache_dir = cache.join("subtitles");
+        assert!(sub_cache_dir.exists() && fs::read_dir(&sub_cache_dir).unwrap().count() >= 1);
+
+        // MKV chapters extraction test
+        let mkv = dir.path().join("chaptered.mkv");
+        let mut ch_disp = Vec::new();
+        ch_disp.extend_from_slice(&elem(0x85, b"Opening"));
+        let mut ch_atom = Vec::new();
+        ch_atom.extend_from_slice(&elem(0x91, &12_500_000_000u64.to_be_bytes()));
+        ch_atom.extend_from_slice(&elem(0x80, &ch_disp));
+        let edition = elem(0x45B9, &elem(0xB6, &ch_atom));
+        let chapters_el = elem(0x1043_A770, &edition);
+        let mut seg_body = Vec::new();
+        seg_body.extend_from_slice(&elem(ID_INFO, &elem(ID_TIMECODE_SCALE, &1_000_000u32.to_be_bytes())));
+        seg_body.extend_from_slice(&chapters_el);
+        let mut mkv_bytes = elem(ID_EBML, &[0x42, 0x86, 0x81, 0x01]);
+        mkv_bytes.extend_from_slice(&elem(ID_SEGMENT, &seg_body));
+        fs::write(&mkv, &mkv_bytes).unwrap();
+
+        let chapters = extract_video_chapters_cached(&mkv, &cache).unwrap();
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].title, "Opening");
+        assert!((chapters[0].start_sec - 12.5).abs() < 0.01);
     }
 }

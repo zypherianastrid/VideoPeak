@@ -11,6 +11,11 @@
   color: #ededed;
   overflow: hidden;
   user-select: none;
+  --color-bg-app: #090b10;
+  --color-bg-surface: #1e2024;
+  --color-bg-elevated: #26282e;
+  --color-bg-hover: #2d3038;
+  --color-bg-active: #343842;
   --color-text-primary: #ededed;
   --color-text-secondary: #c4c4c9;
   --color-text-muted: #a1a1a6;
@@ -428,4 +433,65 @@
 
 .subItem:hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.relativeWrap {
+  position: relative;
+}
+
+.contextStageWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.svgDefsHidden {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.errorTitle {
+  font-weight: 500;
+}
+
+.errorSubtitle {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: var(--font-size-sm);
+}
+
+.errorActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.repeatTag {
+  font-size: 9px;
+  font-weight: 700;
+  margin-left: 1px;
+}
+
+.resumeOverlay {
+  position: absolute;
+  bottom: 132px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(20, 20, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ededed;
+  font-size: 13px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  pointer-events: auto;
 }

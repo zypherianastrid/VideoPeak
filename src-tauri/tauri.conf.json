@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MediaPeak",
-  "version": "0.2.2",
-  "identifier": "com.mediapeak.app",
+  "productName": "Vistra",
+  "version": "0.3.0",
+  "identifier": "com.vistra.player",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -14,13 +14,13 @@
     "windows": [
       {
         "label": "main",
-        "title": "MediaPeak",
+        "title": "Vistra",
         "width": 1280,
         "height": 800,
         "minWidth": 720,
         "minHeight": 520,
         "visible": false,
-        "backgroundColor": "#f4f5f7",
+        "transparent": true,
         "decorations": false,
         "resizable": true,
         "shadow": true,
@@ -28,20 +28,19 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' asset: http://asset.localhost https://asset.localhost mediapeak: http://mediapeak.localhost https://mediapeak.localhost blob: data:; media-src 'self' asset: http://asset.localhost https://asset.localhost mediapeak: http://mediapeak.localhost https://mediapeak.localhost blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' vistra: http://vistra.localhost https://vistra.localhost blob: data:; media-src 'self' vistra: http://vistra.localhost https://vistra.localhost blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
       "assetProtocol": {
-        "enable": true,
-        "scope": ["**"]
+        "enable": false
       }
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "publisher": "MediaPeak",
+    "publisher": "Vistra",
     "category": "Graphics and Design",
     "shortDescription": "Fast media viewer, video player and non-destructive photo editor for Windows",
-    "longDescription": "MediaPeak is a lightweight Windows 64-bit photo & video viewer, advanced video player, and non-destructive photo editor built with Tauri 2, Rust, React, and TypeScript.",
+    "longDescription": "Vistra is a lightweight Windows 64-bit photo & video viewer, advanced video player, and non-destructive photo editor built with Tauri 2, Rust, React, and TypeScript.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -56,8 +55,8 @@
           "mp4", "m4v", "webm", "mkv", "mov", "avi", "wmv", "flv", "ogv", "3gp", "ts", "mts",
           "m2ts", "mpg", "mpeg"
         ],
-        "name": "MediaPeak Media",
-        "description": "Image or video file opened with MediaPeak",
+        "name": "Vistra Media",
+        "description": "Image or video file opened with Vistra",
         "role": "Editor"
       }
     ],

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useThemeStore, type ResolvedTheme } from "../stores/themeStore";
 import {
   getWindowsAccentColor,
+  setWindowMica,
   subscribeWindowsAccentChange,
   syncWindowTheme,
 } from "../lib/ipc/window";
@@ -125,6 +126,7 @@ export function useThemeSync(): void {
     }
 
     void syncWindowTheme(resolvedTheme);
+    void setWindowMica(micaEnabled, resolvedTheme === "dark");
   }, [resolvedTheme, accent, systemAccentHex, micaEnabled, reducedMotion]);
 
   useEffect(() => {

@@ -60,7 +60,18 @@ export type IconName =
   | "chevrons-left"
   | "chevrons-right"
   | "pip"
-  | "subtitles";
+  | "subtitles"
+  | "bookmark"
+  | "bookmark-filled"
+  | "chapters"
+  | "aspect"
+  | "equalizer"
+  | "speed"
+  | "shuffle"
+  | "headphones"
+  | "lock"
+  | "unlock"
+  | "clock";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   grid: (
@@ -226,6 +237,70 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="2" y="3.5" width="14" height="11" rx="2" />
       <path d="M5 10.5h3M9.5 10.5h3.5M5 12.5h5" />
+    </>
+  ),
+  bookmark: <path d="M5 3h8v12l-4-3-4 3V3z" />,
+  "bookmark-filled": (
+    <path d="M5 3h8v12l-4-3-4 3V3z" fill="currentColor" stroke="none" />
+  ),
+  chapters: (
+    <>
+      <circle cx="3.5" cy="5" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="3.5" cy="9" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="3.5" cy="13" r="0.9" fill="currentColor" stroke="none" />
+      <path d="M6.5 5H15M6.5 9H15M6.5 13H12.5" />
+    </>
+  ),
+  aspect: (
+    <>
+      <rect x="2" y="4" width="14" height="10" rx="1.8" />
+      <path d="M4.5 7.5V6h2M13.5 10.5V12h-2" />
+    </>
+  ),
+  equalizer: (
+    <>
+      <path d="M4.5 15V9.5M4.5 6.5V3M9 15V6M9 3.5V3M13.5 15v-4M13.5 8V3" />
+      <circle cx="4.5" cy="8" r="1.4" />
+      <circle cx="9" cy="5" r="1.4" />
+      <circle cx="13.5" cy="9.5" r="1.4" />
+    </>
+  ),
+  speed: (
+    <>
+      <path d="M3.5 12.5a6.2 6.2 0 1111 0" />
+      <path d="M9 10.5l3.2-3.2" />
+      <circle cx="9" cy="10.5" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  shuffle: (
+    <>
+      <path d="M2.5 5.5h3l7 7h3M13.5 10.5l2 2-2 2" />
+      <path d="M2.5 12.5h3l2-2M10.5 7.5l2-2h3M13.5 3.5l2 2-2 2" />
+    </>
+  ),
+  headphones: (
+    <>
+      <path d="M3.5 10v-1a5.5 5.5 0 0111 0v1" />
+      <rect x="2.5" y="9.5" width="2.5" height="4.5" rx="1" />
+      <rect x="13" y="9.5" width="2.5" height="4.5" rx="1" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="4" y="8" width="10" height="7" rx="1.6" />
+      <path d="M6.5 8V5.8a2.5 2.5 0 015 0V8" />
+    </>
+  ),
+  unlock: (
+    <>
+      <rect x="4" y="8" width="10" height="7" rx="1.6" />
+      <path d="M6.5 8V5.8a2.5 2.5 0 014.7-1.1" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="9" cy="9" r="6" />
+      <path d="M9 5.5V9l2.4 1.6" />
     </>
   ),
 };

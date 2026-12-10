@@ -5,7 +5,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{AppError, AppResult};
 use crate::library::db::{
-    AlbumItem, LibraryFolder, PhotoDetail, PhotoItem, PhotoQuery, PhotoQueryResult,
+    AlbumItem, LibraryDb, LibraryFolder, PhotoDetail, PhotoItem, PhotoQuery, PhotoQueryResult,
+    VideoBookmark, VideoPlaybackState,
 };
 use crate::library::file_assoc::{
     get_file_association_status as get_file_assoc_status_sync,
@@ -17,10 +18,13 @@ use crate::library::file_ops::{
     save_viewer_transform_sync, set_wallpaper_sync, validate_safe_path,
 };
 use crate::library::indexer::{
-    discover_pc_photo_roots, scan_folder_sync, scan_roots_for_photos_sync, ScanSummary,
+    discover_pc_photo_roots, is_supported_media, scan_folder_sync, scan_roots_for_photos_sync,
+    ScanSummary,
 };
+use crate::library::path_util::{canonicalize_clean, normalize_windows_path};
 use crate::library::subtitle::{
-    extract_video_subtitles, load_external_subtitle_track, SubtitleTrack,
+    extract_video_chapters_cached, extract_video_subtitles_cached, load_external_subtitle_track,
+    SubtitleTrack, VideoChapter,
 };
 use crate::library::thumbnail::{
     apply_exif_orientation, clear_cache_dir, decode_image_flex, get_cache_stats, CacheInfo,
@@ -98,7 +102,7 @@ pub async fn scan_library(
 
         for folder in &targets {
             let summary = scan_folder_sync(&db, folder, &cache_dir, |progress| {
-                let _ = app.emit("mediapeak://index-progress", progress);
+                let _ = app.emit("vistra://index-progress", progress);
             })?;
             total_summary.indexed += summary.indexed;
             total_summary.removed += summary.removed;
@@ -238,6 +242,9 @@ pub async fn get_cache_info(state: State<'_, AppState>) -> AppResult<CacheInfo> 
 pub async fn clear_cache(state: State<'_, AppState>) -> AppResult<()> {
     let cache_dir = state.cache_dir.clone();
     let db = state.db.clone();
+    if let Ok(mut neg) = state.unavailable_video_thumbs.lock() {
+        neg.clear();
+    }
     tokio::task::spawn_blocking(move || {
         clear_cache_dir(&cache_dir)?;
         db.clear_all_thumb_paths()?;
@@ -341,14 +348,136 @@ pub async fn move_photos_to_dir(
     .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
 }
 
-#[tauri::command]
-pub async fn open_in_explorer(path: String) -> AppResult<()> {
-    let target = PathBuf::from(&path);
-    // [OPTIMASI-#1] Cegah path traversal sebelum memanggil explorer.
-    validate_safe_path(&target)?;
-    if !target.exists() {
-        return Err(AppError::NotFound(format!("Path does not exist: {path}")));
+pub fn save_video_frame_sync(path: PathBuf, png_bytes: &[u8]) -> AppResult<String> {
+    validate_safe_path(&path)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "png" {
+        return Err(AppError::InvalidPath(
+            "Video frame export only permits .png files".to_string(),
+        ));
     }
+    if png_bytes.len() < 8 || &png_bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err(AppError::InvalidPath(
+            "Invalid PNG payload for video frame export".to_string(),
+        ));
+    }
+    if png_bytes.len() > 32 * 1024 * 1024 {
+        return Err(AppError::InvalidPath(
+            "Video frame payload exceeds 32 MiB limit".to_string(),
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, png_bytes)?;
+    Ok(normalize_windows_path(&path).to_string_lossy().to_string())
+}
+
+pub fn resolve_verified_explorer_target(
+    db: &LibraryDb,
+    photo_id: Option<i64>,
+    folder_id: Option<i64>,
+    path: Option<&str>,
+) -> AppResult<PathBuf> {
+    if let Some(id) = photo_id {
+        let rec = db.get_photo_path_record(id)?;
+        let clean = normalize_windows_path(&PathBuf::from(&rec.path));
+        validate_safe_path(&clean)?;
+        if !clean.exists() {
+            return Err(AppError::NotFound(format!(
+                "Path does not exist: {}",
+                clean.display()
+            )));
+        }
+        return Ok(clean);
+    }
+    if let Some(fid) = folder_id {
+        let folders = db.list_folders()?;
+        let folder = folders
+            .into_iter()
+            .find(|f| f.id == fid)
+            .ok_or_else(|| AppError::NotFound(format!("Library folder not found: {fid}")))?;
+        let clean = normalize_windows_path(&PathBuf::from(&folder.path));
+        validate_safe_path(&clean)?;
+        if !clean.exists() {
+            return Err(AppError::NotFound(format!(
+                "Folder does not exist: {}",
+                clean.display()
+            )));
+        }
+        return Ok(clean);
+    }
+    if let Some(raw_path) = path {
+        let input = PathBuf::from(raw_path);
+        validate_safe_path(&input)?;
+        let clean = canonicalize_clean(&input);
+        if !clean.exists() {
+            return Err(AppError::NotFound(format!(
+                "Path does not exist: {}",
+                clean.display()
+            )));
+        }
+        let folders = db.list_folders()?;
+        let in_registered = folders.iter().any(|f| {
+            let fp = canonicalize_clean(&PathBuf::from(&f.path));
+            clean == fp || clean.starts_with(&fp)
+        });
+        if !in_registered {
+            return Err(AppError::InvalidPath(
+                "Path is outside registered Vistra folders".to_string(),
+            ));
+        }
+        return Ok(clean);
+    }
+    Err(AppError::InvalidPath(
+        "Missing verified explorer target identifier".to_string(),
+    ))
+}
+
+pub fn resolve_verified_external_media(db: &LibraryDb, photo_id: i64) -> AppResult<PathBuf> {
+    let rec = db.get_photo_path_record(photo_id)?;
+    let clean = normalize_windows_path(&PathBuf::from(&rec.path));
+    validate_safe_path(&clean)?;
+    if !is_supported_media(&clean) {
+        return Err(AppError::InvalidPath(format!(
+            "Unsupported media file for external player: {}",
+            clean.display()
+        )));
+    }
+    if !clean.exists() {
+        return Err(AppError::NotFound(format!(
+            "Media does not exist: {}",
+            clean.display()
+        )));
+    }
+    Ok(clean)
+}
+
+#[tauri::command]
+pub async fn save_video_frame(path: String, bytes: Vec<u8>) -> AppResult<String> {
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || save_video_frame_sync(target, &bytes))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn open_in_explorer(
+    photo_id: Option<i64>,
+    folder_id: Option<i64>,
+    path: Option<String>,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    let target = tokio::task::spawn_blocking(move || {
+        resolve_verified_explorer_target(&db, photo_id, folder_id, path.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Task join error: {e}")))??;
     #[cfg(target_os = "windows")]
     {
         if target.is_file() {
@@ -366,12 +495,16 @@ pub async fn open_in_explorer(path: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn open_external_player(path: String, app: AppHandle) -> AppResult<()> {
-    let target = PathBuf::from(&path);
-    validate_safe_path(&target)?;
-    if !target.exists() {
-        return Err(AppError::NotFound(format!("Path does not exist: {path}")));
-    }
+pub async fn open_external_player(
+    photo_id: i64,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    let target =
+        tokio::task::spawn_blocking(move || resolve_verified_external_media(&db, photo_id))
+            .await
+            .map_err(|e| AppError::Internal(format!("Task join error: {e}")))??;
     app.opener()
         .open_path(target.to_string_lossy().to_string(), None::<&str>)
         .map_err(|e| AppError::Internal(format!("Failed to open external player: {e}")))?;
@@ -384,9 +517,25 @@ pub async fn get_video_subtitles(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<SubtitleTrack>> {
     let db = state.db.clone();
+    let cache_dir = state.cache_dir.clone();
     tokio::task::spawn_blocking(move || {
         let record = db.get_photo_path_record(photo_id)?;
-        extract_video_subtitles(&record.path)
+        extract_video_subtitles_cached(&record.path, &cache_dir)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn get_video_chapters(
+    photo_id: i64,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<VideoChapter>> {
+    let db = state.db.clone();
+    let cache_dir = state.cache_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let record = db.get_photo_path_record(photo_id)?;
+        extract_video_chapters_cached(&record.path, &cache_dir)
     })
     .await
     .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
@@ -430,7 +579,7 @@ pub async fn open_windows_default_apps(app: AppHandle) -> AppResult<FileAssociat
     {
         if app
             .opener()
-            .open_url("ms-settings:defaultapps?registeredAppUser=MediaPeak", None::<&str>)
+            .open_url("ms-settings:defaultapps?registeredAppUser=Vistra", None::<&str>)
             .is_err()
         {
             let _ = app
@@ -520,7 +669,7 @@ pub async fn open_external_path(
             if let Ok(Some(folder)) = db.find_folder_for_path(std::path::Path::new(&opened_path)) {
                 let _ = scan_folder_sync(&db, &folder, &cache_dir, |_| {});
                 let _ = app.emit(
-                    "mediapeak://library-changed",
+                    "vistra://library-changed",
                     crate::library::watcher::LibraryChangedEvent {
                         kind: crate::library::watcher::LibraryChangedKind::Created,
                         paths: vec![opened_path],
@@ -609,7 +758,7 @@ pub async fn scan_all_pc_photos(
     tokio::task::spawn_blocking(move || {
         let roots = discover_pc_photo_roots();
         scan_roots_for_photos_sync(&db, &cache_dir, &roots, &cancel, |progress| {
-            let _ = app.emit("mediapeak://pc-scan-progress", progress);
+            let _ = app.emit("vistra://pc-scan-progress", progress);
         })
     })
     .await
@@ -620,4 +769,85 @@ pub async fn scan_all_pc_photos(
 pub async fn cancel_pc_scan(state: State<'_, AppState>) -> AppResult<()> {
     state.pc_scan_cancel.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn set_video_duration_ms(
+    photo_id: i64,
+    duration_ms: i64,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.update_video_duration_ms(photo_id, duration_ms))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn get_video_playback_state(
+    photo_id: i64,
+    state: State<'_, AppState>,
+) -> AppResult<Option<VideoPlaybackState>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.get_video_playback_state(photo_id))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn save_video_playback_state(
+    playback_state: VideoPlaybackState,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.save_video_playback_state(&playback_state))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn list_video_bookmarks(
+    photo_id: i64,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<VideoBookmark>> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.list_video_bookmarks(photo_id))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn add_video_bookmark(
+    photo_id: i64,
+    time_sec: f64,
+    label: String,
+    state: State<'_, AppState>,
+) -> AppResult<VideoBookmark> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.add_video_bookmark(photo_id, time_sec, &label))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn rename_video_bookmark(
+    bookmark_id: i64,
+    label: String,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.rename_video_bookmark(bookmark_id, &label))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn delete_video_bookmark(
+    bookmark_id: i64,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.delete_video_bookmark(bookmark_id))
+        .await
+        .map_err(|e| AppError::Internal(format!("Task join error: {e}")))?
 }

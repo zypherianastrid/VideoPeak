@@ -15,6 +15,7 @@ import type {
 export type GridDensity = "comfortable" | "compact";
 export type GridAspectRatio = "original" | "square";
 export type MediaTypeFilter = "all" | "photo" | "video";
+export type DateGroupingMode = "auto" | "day" | "month" | "year" | "flat";
 export const COLLECTION_PAGE_SIZE = 100;
 
 interface LibraryState {
@@ -42,6 +43,8 @@ interface LibraryState {
   thumbSize: number;
   gridDensity: GridDensity;
   gridRatio: GridAspectRatio;
+  dateGroupingMode: DateGroupingMode;
+  scrollOffsets: Record<string, number>;
 
   selectedIds: readonly number[];
   anchorId: number | null;
@@ -63,6 +66,9 @@ interface LibraryState {
   setThumbSize: (size: number) => void;
   setGridDensity: (density: GridDensity) => void;
   setGridRatio: (ratio: GridAspectRatio) => void;
+  setDateGroupingMode: (mode: DateGroupingMode) => void;
+  setScrollOffset: (contextKey: string, top: number) => void;
+  resetFilters: () => void;
   setIndexProgress: (progress: IndexProgressEvent | null) => void;
   setPcScanProgress: (progress: PcScanProgressEvent | null) => void;
   scanAllPcPhotos: () => Promise<ScanSummary>;
@@ -150,6 +156,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   thumbSize: 210,
   gridDensity: "comfortable",
   gridRatio: "original",
+  dateGroupingMode: "auto",
+  scrollOffsets: {},
 
   selectedIds: [],
   anchorId: null,
@@ -370,6 +378,23 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setThumbSize: (thumbSize) => set({ thumbSize }),
   setGridDensity: (gridDensity) => set({ gridDensity }),
   setGridRatio: (gridRatio) => set({ gridRatio }),
+  setDateGroupingMode: (dateGroupingMode) => set({ dateGroupingMode }),
+  setScrollOffset: (contextKey, top) =>
+    set((s) =>
+      s.scrollOffsets[contextKey] === top
+        ? s
+        : { scrollOffsets: { ...s.scrollOffsets, [contextKey]: top } },
+    ),
+  resetFilters: () => {
+    set({
+      search: "",
+      mediaType: "all",
+      filterExtensions: [],
+      filterMinRating: 0,
+      collectionLimit: COLLECTION_PAGE_SIZE,
+    });
+    void get().refreshPhotos();
+  },
   setIndexProgress: (indexProgress) => set({ indexProgress }),
   setPcScanProgress: (pcScanProgress) => set({ pcScanProgress }),
 

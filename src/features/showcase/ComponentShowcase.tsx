@@ -435,7 +435,7 @@ export function ComponentShowcase() {
           </>
         }
       >
-        Perubahan non-destruktif akan disimpan ke sidecar MediaPeak dan salinan resolusi penuh akan
+        Perubahan non-destruktif akan disimpan ke sidecar Vistra dan salinan resolusi penuh akan
         dibuat.
       </Dialog>
     </div>

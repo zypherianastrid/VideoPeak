@@ -4,9 +4,9 @@ use std::time::Instant;
 use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
 use tempfile::tempdir;
 
-use photopeak_lib::library::db::{LibraryDb, PhotoQuery};
-use photopeak_lib::library::indexer::scan_folder_sync;
-use photopeak_lib::protocol::resolve_protocol_response;
+use vistra_lib::library::db::{LibraryDb, PhotoQuery};
+use vistra_lib::library::indexer::scan_folder_sync;
+use vistra_lib::protocol::resolve_protocol_response;
 
 #[test]
 fn thousands_of_photos_index_rescan_query_and_lazy_thumbs_are_fast() {

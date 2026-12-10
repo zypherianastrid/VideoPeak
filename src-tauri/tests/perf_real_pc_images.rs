@@ -6,10 +6,10 @@ use std::time::Instant;
 use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
 use tempfile::tempdir;
 
-use photopeak_lib::library::db::{LibraryDb, PhotoQuery};
-use photopeak_lib::library::indexer::{is_supported_image, scan_roots_for_photos_sync};
-use photopeak_lib::metadata::extract_metadata;
-use photopeak_lib::protocol::{mime_from_path, resolve_protocol_response, sniff_mime_from_bytes};
+use vistra_lib::library::db::{LibraryDb, PhotoQuery};
+use vistra_lib::library::indexer::{is_supported_image, scan_roots_for_photos_sync};
+use vistra_lib::metadata::extract_metadata;
+use vistra_lib::protocol::{mime_from_path, resolve_protocol_response, sniff_mime_from_bytes};
 
 fn save_jpeg_bytes(path: &Path, w: u32, h: u32) {
     let img: ImageBuffer<Rgb<u8>, Vec<u8>> =

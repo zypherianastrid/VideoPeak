@@ -66,6 +66,40 @@ mod win {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmGetColorizationColor(pcr_colorization: *mut u32, pf_opaque_blend: *mut i32) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_NONE: i32 = 1;
+    const DWMSBT_MAINWINDOW: i32 = 2;
+
+    pub fn set_mica_backdrop(hwnd: isize, enabled: bool, dark: bool) {
+        let use_dark: i32 = if dark { 1 } else { 0 };
+        let backdrop: i32 = if enabled {
+            DWMSBT_MAINWINDOW
+        } else {
+            DWMSBT_NONE
+        };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&use_dark as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&backdrop as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -161,6 +195,20 @@ mod win {
     }
 }
 
+/// Applies native Windows 11 DWM Mica backdrop and immersive dark window frame attribute.
+pub fn apply_window_mica(window: &tauri::WebviewWindow, enabled: bool, dark: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            win::set_mica_backdrop(hwnd.0 as isize, enabled, dark);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, enabled, dark);
+    }
+}
+
 pub fn read_windows_accent_color() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
@@ -176,10 +224,10 @@ pub fn spawn_windows_accent_watcher(app: AppHandle) {
     #[cfg(target_os = "windows")]
     {
         let _ = std::thread::Builder::new()
-            .name("pp-accent-watch".to_string())
+            .name("vistra-accent-watch".to_string())
             .spawn(move || {
                 win::watch_dwm_key_loop(move |hex| {
-                    let _ = app.emit("mediapeak://system-accent-changed", hex);
+                    let _ = app.emit("vistra://system-accent-changed", hex);
                 });
             });
     }

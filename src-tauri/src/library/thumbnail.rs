@@ -205,7 +205,8 @@ mod win_video_thumb {
     };
 
     pub fn extract_shell_thumbnail(path: &Path, max_edge: u32) -> Option<DynamicImage> {
-        let wide: Vec<u16> = path
+        let clean_path = crate::library::path_util::normalize_windows_path(path);
+        let wide: Vec<u16> = clean_path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
@@ -225,6 +226,11 @@ mod win_video_thumb {
                 &mut factory_ptr,
             );
             if hr < 0 || factory_ptr.is_null() {
+                crate::logging::log_warn(&format!(
+                    "SHCreateItemFromParsingName failed hr=0x{:08X} path={}",
+                    hr as u32,
+                    clean_path.display()
+                ));
                 if need_uninit {
                     CoUninitialize();
                 }
@@ -243,6 +249,11 @@ mod win_video_thumb {
             ((*factory.vtbl).release)(factory_ptr);
 
             if img_hr < 0 || hbm.is_null() {
+                crate::logging::log_warn(&format!(
+                    "IShellItemImageFactory::GetImage failed hr=0x{:08X} path={}",
+                    img_hr as u32,
+                    clean_path.display()
+                ));
                 if need_uninit {
                     CoUninitialize();
                 }
@@ -323,12 +334,16 @@ mod win_video_thumb {
 fn has_ffmpeg() -> bool {
     static FFMPEG_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FFMPEG_AVAILABLE.get_or_init(|| {
-        std::process::Command::new("ffmpeg")
-            .arg("-version")
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.arg("-version")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+            .stderr(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.status().is_ok_and(|s| s.success())
     })
 }
 
@@ -342,12 +357,17 @@ fn extract_video_thumbnail(source_path: &Path, max_edge: u32) -> Option<DynamicI
         return None;
     }
 
-    let output = std::process::Command::new("ffmpeg")
-        .args(["-y", "-ss", "00:00:01", "-i"])
-        .arg(source_path)
-        .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
-        .output()
-        .ok()?;
+    let clean_source = crate::library::path_util::normalize_windows_path(source_path);
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-y", "-ss", "00:00:01", "-i"])
+        .arg(&clean_source)
+        .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().ok()?;
     if !output.status.success() || output.stdout.is_empty() {
         return None;
     }
@@ -462,10 +482,12 @@ pub fn get_cache_stats(cache_dir: &Path) -> AppResult<CacheInfo> {
 }
 
 pub fn clear_cache_dir(cache_dir: &Path) -> AppResult<()> {
-    let thumbs_dir = cache_dir.join("thumbs");
-    if thumbs_dir.exists() {
-        fs::remove_dir_all(&thumbs_dir)?;
+    for sub in ["thumbs", "subtitles"] {
+        let dir = cache_dir.join(sub);
+        if dir.exists() {
+            fs::remove_dir_all(&dir)?;
+        }
+        fs::create_dir_all(&dir)?;
     }
-    fs::create_dir_all(&thumbs_dir)?;
     Ok(())
 }

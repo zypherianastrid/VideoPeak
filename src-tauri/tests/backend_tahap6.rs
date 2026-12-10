@@ -1,7 +1,7 @@
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgba};
 
-use photopeak_lib::imaging::params::{CropRect, EditParams, FilterId};
-use photopeak_lib::imaging::pipeline::{
+use vistra_lib::imaging::params::{CropRect, EditParams, FilterId};
+use vistra_lib::imaging::pipeline::{
     apply_edit_pipeline, compute_auto_enhance, compute_auto_white_balance,
 };
 

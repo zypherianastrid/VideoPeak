@@ -62,7 +62,58 @@ function capitalizeFirst(s: string): string {
 
 const DAY_LABEL_CACHE = new Map<string, string>();
 
-export function groupPhotosByDate(photos: readonly PhotoItem[]): readonly DateGroup[] {
+const MONTH_LABEL_CACHE = new Map<string, string>();
+const MONTH_FULL_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  month: "long",
+  year: "numeric",
+});
+
+export type GroupingPreference = "auto" | "day" | "month" | "year" | "flat";
+
+export function resolveGroupingGranularity(
+  photos: readonly PhotoItem[],
+  mode: GroupingPreference,
+): Exclude<GroupingPreference, "auto"> {
+  if (mode !== "auto") return mode;
+  if (photos.length === 0) return "day";
+  const days = new Set<string>();
+  const months = new Set<string>();
+  for (const photo of photos) {
+    const dt = new Date(photo.takenAt);
+    const y = dt.getFullYear();
+    const m = dt.getMonth();
+    const d = dt.getDate();
+    months.add(`${y}-${m}`);
+    days.add(`${y}-${m}-${d}`);
+    if (months.size > 24 && days.size > 30) {
+      return "year";
+    }
+  }
+  const avgPerDay = photos.length / Math.max(1, days.size);
+  if (days.size <= 30 || avgPerDay >= 4 || days.size <= 12) return "day";
+  if (months.size <= 24) return "month";
+  return "year";
+}
+
+export function groupPhotosByDate(
+  photos: readonly PhotoItem[],
+  mode: GroupingPreference = "auto",
+): readonly DateGroup[] {
+  if (photos.length === 0) return [];
+  const granularity = resolveGroupingGranularity(photos, mode);
+  if (granularity === "flat") {
+    const firstDt = new Date(photos[0]?.takenAt ?? Date.now());
+    return [
+      {
+        key: "all",
+        label: "Semua Media",
+        year: firstDt.getFullYear(),
+        monthIndex: firstDt.getMonth(),
+        photos: [...photos],
+      },
+    ];
+  }
+
   const map = new Map<string, DateGroup>();
 
   for (const photo of photos) {
@@ -70,17 +121,31 @@ export function groupPhotosByDate(photos: readonly PhotoItem[]): readonly DateGr
     const y = dt.getFullYear();
     const m = dt.getMonth();
     const d = dt.getDate();
-    const key = `${y}-${m < 9 ? "0" : ""}${m + 1}-${d < 10 ? "0" : ""}${d}`;
+    const key =
+      granularity === "year"
+        ? `${y}`
+        : granularity === "month"
+          ? `${y}-${m < 9 ? "0" : ""}${m + 1}`
+          : `${y}-${m < 9 ? "0" : ""}${m + 1}-${d < 10 ? "0" : ""}${d}`;
 
     const existing = map.get(key);
     if (existing) {
       (existing.photos as PhotoItem[]).push(photo);
     } else {
-      let label = DAY_LABEL_CACHE.get(key);
-      if (!label) {
-        label = capitalizeFirst(DATE_FORMATTER.format(dt));
-        if (DAY_LABEL_CACHE.size < 2000) {
-          DAY_LABEL_CACHE.set(key, label);
+      let label: string | undefined;
+      if (granularity === "year") {
+        label = String(y);
+      } else if (granularity === "month") {
+        label = MONTH_LABEL_CACHE.get(key);
+        if (!label) {
+          label = capitalizeFirst(MONTH_FULL_FORMATTER.format(dt));
+          if (MONTH_LABEL_CACHE.size < 400) MONTH_LABEL_CACHE.set(key, label);
+        }
+      } else {
+        label = DAY_LABEL_CACHE.get(key);
+        if (!label) {
+          label = capitalizeFirst(DATE_FORMATTER.format(dt));
+          if (DAY_LABEL_CACHE.size < 2000) DAY_LABEL_CACHE.set(key, label);
         }
       }
       map.set(key, {

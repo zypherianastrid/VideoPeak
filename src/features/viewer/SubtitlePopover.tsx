@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Slider } from "../../components/ui";
+import { Select, Slider } from "../../components/ui";
 import { cx, onActivateKey } from "../../components/ui/utils/keyboard";
 import type { SubtitleTrack } from "../../lib/ipc/library";
 import {
@@ -19,9 +19,11 @@ import styles from "./SubtitlePopover.module.css";
 interface SubtitlePopoverProps {
   tracks: readonly SubtitleTrack[];
   activeTrackId: string | null;
+  secondaryTrackId?: string | null;
   delaySec: number;
   styleConfig: SubtitleStyleConfig;
   onSelectTrack: (trackId: string | null) => void;
+  onSelectSecondaryTrack?: (trackId: string | null) => void;
   onLoadExternalSubtitle: () => void;
   onChangeDelaySec: (next: number) => void;
   onUpdateStyle: (patch: Partial<SubtitleStyleConfig>) => void;
@@ -66,9 +68,11 @@ const ALIGN_OPTIONS: ReadonlyArray<{ readonly id: SubtitleTextAlign; readonly la
 export function SubtitlePopover({
   tracks,
   activeTrackId,
+  secondaryTrackId = null,
   delaySec,
   styleConfig,
   onSelectTrack,
+  onSelectSecondaryTrack,
   onLoadExternalSubtitle,
   onChangeDelaySec,
   onUpdateStyle,
@@ -165,6 +169,24 @@ export function SubtitlePopover({
           >
             Muat file subtitle (.srt / .ass / .vtt)
           </div>
+
+          {onSelectSecondaryTrack ? (
+            <div className={styles.dividerBlock}>
+              <div className={styles.rowBetween}>
+                <span className={styles.fieldLabel}>Subtitel sekunder (atas)</span>
+                <Select
+                  value={secondaryTrackId ?? "__none__"}
+                  onValueChange={(v) => onSelectSecondaryTrack(v === "__none__" ? null : v)}
+                  ariaLabel="Subtitel sekunder"
+                  triggerTestId="sub-secondary-select"
+                  options={[
+                    { value: "__none__", label: "Nonaktif" },
+                    ...tracks.map((tr) => ({ value: tr.id, label: tr.label })),
+                  ]}
+                />
+              </div>
+            </div>
+          ) : null}
 
           <div className={styles.dividerBlock}>
             <div className={styles.rowBetween}>

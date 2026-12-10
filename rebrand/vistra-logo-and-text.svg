@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 220" role="img" aria-labelledby="vistra-light-title">
+  <title id="vistra-light-title">VISTRA Media Player Logo Light</title>
+  <g transform="translate(45 -6) scale(1.5)">
+    <path fill="#00B4FF" d="M10 22 H42 L50 37 H39.7 L27.6 30 V55 Z" />
+    <path fill="#00B4FF" d="M31 39 Q31 36 33.6 37.5 L50.9 47.5 Q53.5 49 50.9 50.5 L33.6 60.5 Q31 62 31 59 Z" />
+    <path fill="#1B3B8F" d="M32.9 65 L45.2 58 L58 82 H42 Z" />
+    <path fill="#FF2E63" fill-rule="evenodd" d="M58 22 H90 L58 82 L50 67 L66 37 H50 Z M67 26 V29 H77 L70.6 41 H74 L82 26 Z" />
+  </g>
+  <text x="120" y="162" dx="2" text-anchor="middle" fill="#0F172A" font-family="&#39;Segoe UI&#39;, &#39;Inter&#39;, &#39;SF Pro Display&#39;, system-ui, -apple-system, sans-serif" font-size="34" font-weight="800" letter-spacing="4">VISTRA</text>
+  <text x="120" y="186" dx="1.6" text-anchor="middle" fill="#64748B" font-family="&#39;Segoe UI&#39;, &#39;Inter&#39;, &#39;SF Pro Display&#39;, system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="600" letter-spacing="3.2">MEDIA PLAYER</text>
+</svg>

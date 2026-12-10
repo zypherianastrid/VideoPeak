@@ -42,7 +42,7 @@
   }
 }
 
-@keyframes photopeak-fade-in {
+@keyframes vistra-fade-in {
   from {
     opacity: 0;
     transform: translateY(4px);

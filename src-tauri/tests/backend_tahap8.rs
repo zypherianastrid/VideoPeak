@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use image::{DynamicImage, ImageBuffer, Rgb};
 use tempfile::tempdir;
 
-use photopeak_lib::imaging::params::{EditParams, ExportFormat, ExportOptions, FilterId};
-use photopeak_lib::imaging::pipeline::batch_export_edited_sync;
-use photopeak_lib::library::db::{LibraryDb, PhotoQuery};
-use photopeak_lib::library::indexer::scan_folder_sync;
+use vistra_lib::imaging::params::{EditParams, ExportFormat, ExportOptions, FilterId};
+use vistra_lib::imaging::pipeline::batch_export_edited_sync;
+use vistra_lib::library::db::{LibraryDb, PhotoQuery};
+use vistra_lib::library::indexer::scan_folder_sync;
 
 fn create_test_png(path: &PathBuf) {
     let img: ImageBuffer<Rgb<u8>, Vec<u8>> =

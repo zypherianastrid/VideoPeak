@@ -4,17 +4,17 @@ use std::path::Path;
 use image::{DynamicImage, ImageBuffer, Rgb, Rgba, RgbaImage};
 use tempfile::tempdir;
 
-use photopeak_lib::imaging::params::{
+use vistra_lib::imaging::params::{
     EditParams, ExportFormat, ExportOptions, RetouchKind, RetouchOp,
 };
-use photopeak_lib::imaging::pipeline::{
+use vistra_lib::imaging::pipeline::{
     apply_retouch_ops, batch_export_edited_sync, read_sidecar, write_sidecar,
 };
-use photopeak_lib::library::db::{LibraryDb, PhotoQuery};
-use photopeak_lib::library::file_ops::{
+use vistra_lib::library::db::{LibraryDb, PhotoQuery};
+use vistra_lib::library::file_ops::{
     export_photo_copy_sync, validate_safe_path, validate_writable_image_path,
 };
-use photopeak_lib::library::indexer::scan_folder_sync;
+use vistra_lib::library::indexer::scan_folder_sync;
 
 fn save_sample_png(path: &Path) {
     let img: ImageBuffer<Rgb<u8>, Vec<u8>> =
@@ -140,4 +140,57 @@ fn retouch_roi_and_sidecar_roundtrip_work() {
     let params = EditParams::default();
     write_sidecar(&photo, &params).expect("write sidecar");
     assert_eq!(read_sidecar(&photo).expect("read").as_ref(), Some(&params));
+}
+
+#[test]
+fn save_video_frame_and_verified_os_openers_enforce_security_boundaries() {
+    use vistra_lib::commands::library::{
+        resolve_verified_explorer_target, resolve_verified_external_media, save_video_frame_sync,
+    };
+
+    let dir = tempdir().expect("tempdir");
+    let png_bytes = b"\x89PNG\r\n\x1a\nfakepng";
+
+    // Rejects unsafe extensions and traversal
+    assert!(save_video_frame_sync(dir.path().join("bad.exe"), png_bytes).is_err());
+    assert!(save_video_frame_sync(dir.path().join("..").join("escape.png"), png_bytes).is_err());
+    // Rejects non-PNG magic bytes
+    assert!(save_video_frame_sync(dir.path().join("spoof.png"), b"NOTPNG").is_err());
+    // Accepts valid PNG
+    let ok_png = dir.path().join("frame_01.png");
+    let written = save_video_frame_sync(ok_png.clone(), png_bytes).expect("valid frame png");
+    assert_eq!(std::fs::read(&ok_png).expect("read written"), png_bytes);
+    assert!(!written.starts_with(r"\\?\"));
+
+    // Setup DB with registered folder and media
+    let db = LibraryDb::open(&dir.path().join("lib.db")).expect("db");
+    let root = dir.path().join("media");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let clip = root.join("clip.mp4");
+    std::fs::write(&clip, b"dummy").expect("write clip");
+    let folder = db.add_folder(&root).expect("add folder");
+    let meta = vistra_lib::metadata::extract_metadata(&clip).expect("extract meta");
+    let photo_id = db
+        .upsert_photo(folder.id, &clip, &meta, None)
+        .expect("upsert photo");
+
+    // Unregistered path is rejected
+    let evil = dir.path().join("unregistered.txt");
+    std::fs::write(&evil, b"evil").expect("evil");
+    assert!(
+        resolve_verified_explorer_target(&db, None, None, Some(&evil.to_string_lossy())).is_err()
+    );
+
+    // DB-registered photo and folder resolve without \\?\ prefix
+    let resolved_clip =
+        resolve_verified_explorer_target(&db, Some(photo_id), None, None).expect("photo target");
+    assert!(!resolved_clip.to_string_lossy().starts_with(r"\\?\"));
+    let resolved_dir =
+        resolve_verified_explorer_target(&db, None, Some(folder.id), None).expect("folder target");
+    assert!(!resolved_dir.to_string_lossy().starts_with(r"\\?\"));
+
+    // External media opener requires valid ID & rejects missing ID
+    assert!(resolve_verified_external_media(&db, 999_999).is_err());
+    let ext_media = resolve_verified_external_media(&db, photo_id).expect("valid external media");
+    assert_eq!(ext_media, resolved_clip);
 }

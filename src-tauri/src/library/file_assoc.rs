@@ -12,7 +12,7 @@ pub const VIDEO_FORMATS: &[&str] = &[
     "mpg", "mpeg",
 ];
 
-pub const PROG_ID: &str = "MediaPeak Media";
+pub const PROG_ID: &str = "Vistra Media";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,11 +183,11 @@ mod win {
         let exe_name = exe_path
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("MediaPeak.exe");
+            .unwrap_or("Vistra.exe");
 
         // ProgId + Application capabilities
         let prog_key = format!("Software\\Classes\\{PROG_ID}");
-        write_hkcu_sz(&prog_key, None, "MediaPeak Media File")?;
+        write_hkcu_sz(&prog_key, None, "Vistra Media File")?;
         write_hkcu_sz(&format!("{prog_key}\\DefaultIcon"), None, &format!("{exe_str},0"))?;
         write_hkcu_sz(
             &format!("{prog_key}\\shell\\open\\command"),
@@ -201,16 +201,16 @@ mod win {
             &format!("\"{exe_str}\" \"%1\""),
         )?;
 
-        write_hkcu_sz("Software\\MediaPeak\\Capabilities", Some("ApplicationName"), "MediaPeak")?;
+        write_hkcu_sz("Software\\Vistra\\Capabilities", Some("ApplicationName"), "Vistra")?;
         write_hkcu_sz(
-            "Software\\MediaPeak\\Capabilities",
+            "Software\\Vistra\\Capabilities",
             Some("ApplicationDescription"),
             "Fast photo & video viewer, advanced video player, and non-destructive photo editor for Windows.",
         )?;
         write_hkcu_sz(
             "Software\\RegisteredApplications",
-            Some("MediaPeak"),
-            "Software\\MediaPeak\\Capabilities",
+            Some("Vistra"),
+            "Software\\Vistra\\Capabilities",
         )?;
 
         for (ext, perceived) in IMAGE_FORMATS
@@ -220,7 +220,7 @@ mod win {
         {
             let dot_ext = format!(".{ext}");
             write_hkcu_sz(
-                "Software\\MediaPeak\\Capabilities\\FileAssociations",
+                "Software\\Vistra\\Capabilities\\FileAssociations",
                 Some(&dot_ext),
                 PROG_ID,
             )?;
@@ -272,7 +272,7 @@ mod win {
         {
             let dot_ext = format!(".{ext}");
             let cap_val = read_hkcu_sz(
-                "Software\\MediaPeak\\Capabilities\\FileAssociations",
+                "Software\\Vistra\\Capabilities\\FileAssociations",
                 Some(&dot_ext),
             );
             let registered = cap_val.as_deref() == Some(PROG_ID);
@@ -388,19 +388,19 @@ mod tests {
     #[test]
     fn user_choice_latest_takes_precedence_over_legacy_user_choice_and_class() {
         assert!(is_default_prog_id(
-            Some("MediaPeak Media"),
+            Some("Vistra Media"),
             Some("PhotoViewer.FileAssoc.Tiff"),
-            Some("MediaPeak Media"),
+            Some("Vistra Media"),
         ));
         assert!(!is_default_prog_id(
             Some("MSEdgeHTM"),
-            Some("MediaPeak Media"),
-            Some("MediaPeak Media"),
+            Some("Vistra Media"),
+            Some("Vistra Media"),
         ));
         assert!(is_default_prog_id(
             None,
             None,
-            Some("MediaPeak Media"),
+            Some("Vistra Media"),
         ));
     }
 }

@@ -19,7 +19,7 @@ pub struct AppInfo {
 #[tauri::command]
 pub async fn get_app_info() -> AppResult<AppInfo> {
     Ok(AppInfo {
-        name: "MediaPeak".to_string(),
+        name: "Vistra".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
@@ -37,6 +37,15 @@ pub async fn get_launch_args(state: State<'_, AppState>) -> AppResult<Vec<String
 #[tauri::command]
 pub async fn get_windows_accent_color() -> AppResult<Option<String>> {
     Ok(crate::theme::read_windows_accent_color())
+}
+
+/// Applies native Windows 11 DWM Mica backdrop and dark frame state to the main window.
+#[tauri::command]
+pub async fn set_window_mica(app: AppHandle, enabled: bool, dark: bool) -> AppResult<()> {
+    if let Some(window) = app.get_webview_window("main") {
+        crate::theme::apply_window_mica(&window, enabled, dark);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -210,11 +219,11 @@ fn build_pip_app_url(options: &PipWindowOptions) -> String {
     )
 }
 
-/// Opens (or updates) MediaPeak's native always-on-top Picture-in-Picture mini-window
-/// so taskbar icon and window identity belong to MediaPeak instead of msedgewebview2.
+/// Opens (or updates) Vistra's native always-on-top Picture-in-Picture mini-window
+/// so taskbar icon and window identity belong to Vistra instead of msedgewebview2.
 #[tauri::command]
 pub async fn open_pip_window(app: AppHandle, options: PipWindowOptions) -> AppResult<()> {
-    let title = format!("{} — MediaPeak", options.file_name);
+    let title = format!("{} — Vistra", options.file_name);
 
     let (work_origin, work_size) = app
         .get_webview_window("main")
@@ -239,7 +248,7 @@ pub async fn open_pip_window(app: AppHandle, options: PipWindowOptions) -> AppRe
         let _ = existing.set_size(tauri::LogicalSize::new(win_w, win_h));
         let _ = existing.show();
         let _ = existing.set_focus();
-        let _ = app.emit_to("pip", "mediapeak://pip-update", &options);
+        let _ = app.emit_to("pip", "vistra://pip-update", &options);
         return Ok(());
     }
 
@@ -261,7 +270,7 @@ pub async fn open_pip_window(app: AppHandle, options: PipWindowOptions) -> AppRe
 
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone()).map_err(|e| {
-            AppError::Internal(format!("Failed to attach MediaPeak icon to PiP window: {e}"))
+            AppError::Internal(format!("Failed to attach Vistra icon to PiP window: {e}"))
         })?;
     }
 
@@ -272,12 +281,12 @@ pub async fn open_pip_window(app: AppHandle, options: PipWindowOptions) -> AppRe
     Ok(())
 }
 
-/// Closes MediaPeak's Picture-in-Picture mini-window and optionally syncs playback back to main.
+/// Closes Vistra's Picture-in-Picture mini-window and optionally syncs playback back to main.
 #[tauri::command]
 pub async fn close_pip_window(app: AppHandle, sync: Option<PipSyncPayload>) -> AppResult<()> {
     let restore_main = sync.as_ref().is_some_and(|s| s.restore_main);
     if let Some(payload) = sync {
-        let _ = app.emit_to("main", "mediapeak://pip-closed", payload);
+        let _ = app.emit_to("main", "vistra://pip-closed", payload);
     }
     if restore_main {
         if let Some(main_win) = app.get_webview_window("main") {

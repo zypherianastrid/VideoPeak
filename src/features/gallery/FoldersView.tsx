@@ -82,9 +82,31 @@ export function FoldersView({ onOpenPhoto }: FoldersViewProps) {
       {folders.length === 0 ? (
         <div className={styles.emptyState} data-testid="folders-empty-state">
           <Icon name="folder" size={40} />
-          <div className={styles.emptyTitle}>Tidak ada media</div>
+          <div className={styles.emptyTitle}>Tidak ada folder</div>
           <div className={styles.emptyHint}>
             Tambahkan folder sumber atau gunakan Deteksi Semua Foto PC untuk mengindeks media.
+          </div>
+          <div className={styles.emptyActions}>
+            <Button
+              variant="secondary"
+              icon="search"
+              disabled={pcScanning}
+              onClick={() => {
+                void scanAllPcPhotos().then((s) =>
+                  pushToast({ title: `${s.indexed} foto terdeteksi di PC`, tone: "success" }),
+                );
+              }}
+            >
+              Deteksi Semua Foto PC
+            </Button>
+            <Button
+              variant="primary"
+              icon="plus"
+              testId="folders-empty-cta"
+              onClick={() => void handleAddFolder()}
+            >
+              Tambah folder
+            </Button>
           </div>
         </div>
       ) : (
@@ -107,7 +129,7 @@ export function FoldersView({ onOpenPhoto }: FoldersViewProps) {
                 <IconButton
                   icon="folder"
                   ariaLabel="Buka di File Explorer"
-                  onClick={() => void libraryAdapter.openInExplorer(folder.path)}
+                  onClick={() => void libraryAdapter.openInExplorer({ folderId: folder.id })}
                 />
                 <IconButton
                   icon="trash"

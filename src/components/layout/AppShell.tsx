@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { TitleBar } from "./TitleBar";
 import { Sidebar } from "./Sidebar";
+import { ErrorBoundary } from "../ui";
 import { ComponentShowcase } from "../../features/showcase/ComponentShowcase";
 import { AlbumsView } from "../../features/gallery/AlbumsView";
 import { FoldersView } from "../../features/gallery/FoldersView";
@@ -10,7 +11,9 @@ import { CompareView } from "../../features/viewer/CompareView";
 import { ViewerView } from "../../features/viewer/ViewerView";
 import { EditorView } from "../../features/editor/EditorView";
 import { useTranslation } from "../../i18n/useTranslation";
+import { isVideoItem } from "../../lib/ipc/mediaTypes";
 import { useEditorStore } from "../../stores/editorStore";
+import { useLibraryStore } from "../../stores/libraryStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useThemeStore } from "../../stores/themeStore";
 import { useViewerStore } from "../../stores/viewerStore";
@@ -24,10 +27,25 @@ export function AppShell({ children }: AppShellProps) {
   const { t } = useTranslation();
   const activeNav = useThemeStore((s) => s.activeNav);
   const activePhotoId = useViewerStore((s) => s.activePhotoId);
+  const viewerDetail = useViewerStore((s) => s.detail);
   const openViewer = useViewerStore((s) => s.openViewer);
+  const photos = useLibraryStore((s) => s.photos);
   const editingPhotoId = useEditorStore((s) => s.editingPhotoId);
   const openEditor = useEditorStore((s) => s.openEditor);
   const comparePhotoIds = useSettingsStore((s) => s.comparePhotoIds);
+
+  const activeMedia =
+    activePhotoId !== null
+      ? viewerDetail && viewerDetail.id === activePhotoId
+        ? viewerDetail
+        : photos.find((p) => p.id === activePhotoId)
+      : undefined;
+  const isImmersiveVideo =
+    !children &&
+    editingPhotoId === null &&
+    comparePhotoIds === null &&
+    activeMedia !== undefined &&
+    isVideoItem(activeMedia);
 
   const isGalleryLayout =
     !children &&
@@ -41,13 +59,19 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className={styles.shell} data-testid="app-shell">
-      <TitleBar />
+      <TitleBar immersiveVideo={isImmersiveVideo} />
       {editingPhotoId !== null && !children ? (
-        <EditorView />
+        <ErrorBoundary section="Editor">
+          <EditorView />
+        </ErrorBoundary>
       ) : comparePhotoIds !== null && !children ? (
-        <CompareView />
+        <ErrorBoundary section="Perbandingan">
+          <CompareView />
+        </ErrorBoundary>
       ) : activePhotoId !== null && !children ? (
-        <ViewerView onEnterEditor={(p) => openEditor(p.id)} />
+        <ErrorBoundary section="Penampil">
+          <ViewerView onEnterEditor={(p) => openEditor(p.id)} />
+        </ErrorBoundary>
       ) : (
         <div className={styles.body}>
           <Sidebar />
@@ -58,28 +82,38 @@ export function AppShell({ children }: AppShellProps) {
             {children ? (
               children
             ) : activeNav === "collection" ? (
-              <GalleryView
-                key="collection"
-                title={t.nav.collection}
-                onOpenPhoto={(p) => void openViewer(p.id)}
-              />
+              <ErrorBoundary section="Koleksi">
+                <GalleryView
+                  key="collection"
+                  title={t.nav.collection}
+                  onOpenPhoto={(p) => void openViewer(p.id)}
+                />
+              </ErrorBoundary>
             ) : activeNav === "favorites" ? (
-              <GalleryView
-                key="favorites"
-                title={t.nav.favorites}
-                favoritesMode
-                onOpenPhoto={(p) => void openViewer(p.id)}
-              />
+              <ErrorBoundary section="Favorit">
+                <GalleryView
+                  key="favorites"
+                  title={t.nav.favorites}
+                  favoritesMode
+                  onOpenPhoto={(p) => void openViewer(p.id)}
+                />
+              </ErrorBoundary>
             ) : activeNav === "folders" ? (
-              <FoldersView key="folders" onOpenPhoto={(p) => void openViewer(p.id)} />
+              <ErrorBoundary section="Folder">
+                <FoldersView key="folders" onOpenPhoto={(p) => void openViewer(p.id)} />
+              </ErrorBoundary>
             ) : activeNav === "albums" ? (
-              <AlbumsView key="albums" onOpenPhoto={(p) => void openViewer(p.id)} />
+              <ErrorBoundary section="Album">
+                <AlbumsView key="albums" onOpenPhoto={(p) => void openViewer(p.id)} />
+              </ErrorBoundary>
             ) : activeNav === "showcase" ? (
               <div key="showcase" className={styles.viewFade}>
                 <ComponentShowcase />
               </div>
             ) : (
-              <SettingsView key="settings" />
+              <ErrorBoundary section="Pengaturan">
+                <SettingsView key="settings" />
+              </ErrorBoundary>
             )}
           </div>
         </div>

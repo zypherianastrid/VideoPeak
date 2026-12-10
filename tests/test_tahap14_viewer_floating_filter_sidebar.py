@@ -88,7 +88,7 @@ def run_tests() -> None:
             # 5. Multi-select photo extension filter
             page.get_by_test_id("nav-item-collection").click()
             gallery = page.get_by_test_id("gallery-view")
-            expect(gallery).to_have_attribute("data-total-count", "25")
+            expect(gallery).to_have_attribute("data-total-count", "28")
             page.get_by_test_id("gallery-filter-btn").click()
             expect(page.get_by_test_id("gallery-filter-popover")).to_be_visible()
             page.get_by_test_id("filter-ext-png").click()
@@ -100,7 +100,7 @@ def run_tests() -> None:
             expect(page.get_by_test_id("gallery-filter-btn")).to_contain_text("Filter (2)")
 
             page.get_by_test_id("gallery-filter-reset-btn").click()
-            expect(gallery).to_have_attribute("data-total-count", "25")
+            expect(gallery).to_have_attribute("data-total-count", "28")
             page.keyboard.press("Escape")
             page.screenshot(path=str(artifacts_dir / "tahap14-gallery-rounded.png"))
 

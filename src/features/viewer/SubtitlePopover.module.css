@@ -290,6 +290,7 @@
 .segmentBtnActive:hover {
   background: #ededed;
   color: #141415;
+  transition: none;
 }
 
 .swatchRow {

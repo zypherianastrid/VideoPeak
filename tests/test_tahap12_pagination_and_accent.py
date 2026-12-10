@@ -62,9 +62,9 @@ def run_tests() -> None:
             errors: list[str] = []
             page.on("pageerror", lambda err: errors.append(str(err)))
 
-            # 1. Collection with <= 100 photos (25 demo photos) should NOT show load-more button
+            # 1. Collection with <= 100 items (28 demo items) should NOT show load-more button
             page.goto(BASE_URL, wait_until="networkidle")
-            expect(page.get_by_test_id("gallery-view")).to_have_attribute("data-loaded-count", "25")
+            expect(page.get_by_test_id("gallery-view")).to_have_attribute("data-loaded-count", "28")
             assert page.get_by_test_id("collection-load-more-btn").count() == 0
 
             # 2. Collection with 3,500 photos caps initially at 100 and reveals "Tampilkan 100 foto lainnya"

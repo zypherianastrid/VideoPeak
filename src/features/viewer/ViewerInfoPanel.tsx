@@ -136,7 +136,11 @@ export function ViewerInfoPanel({
   };
 
   return (
-    <div className={styles.panel} data-testid="viewer-info-panel">
+    <div
+      className={cx(styles.panel, isVideo && styles.panelVideo)}
+      data-testid="viewer-info-panel"
+      data-video-panel={isVideo ? "true" : "false"}
+    >
       <div className={styles.title}>Info</div>
 
       <div className={styles.row}>

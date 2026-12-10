@@ -1,4 +1,4 @@
-"""E2E Playwright verification for PhotoPeak Tahap 1: design tokens, themes, and custom shell."""
+"""E2E Playwright verification for Vistra Tahap 1: design tokens, themes, and custom shell."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def run_tests() -> None:
             tb_box = titlebar.bounding_box()
             assert tb_box is not None and tb_box["height"] == 40
             expect(page.get_by_test_id("titlebar-drag")).to_be_visible()
-            expect(titlebar.get_by_text("PhotoPeak")).to_be_visible()
+            expect(titlebar.get_by_text("Vistra")).to_be_visible()
 
             for test_id in ("win-minimize", "win-maximize", "win-close"):
                 ctrl = page.get_by_test_id(test_id)

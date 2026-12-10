@@ -216,14 +216,20 @@ export function buildSubtitleOverlayStyle(
   };
 }
 
-/** Formats seconds as MM:SS.t (tabular-friendly video timecode). */
-export function formatTimecode(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return "00:00.0";
-  const mins = Math.floor(sec / 60);
+/** Formats seconds cleanly as MM:SS or H:MM:SS (with optional .t tenths during scrubbing). */
+export function formatTimecode(sec: number, includeTenths = false): string {
+  if (!Number.isFinite(sec) || sec < 0) return includeTenths ? "00:00.0" : "00:00";
+  const hours = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
   const rem = sec % 60;
   const whole = Math.floor(rem);
+  const base =
+    hours > 0
+      ? `${hours}:${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`
+      : `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}`;
+  if (!includeTenths) return base;
   const tenths = Math.floor((rem - whole) * 10);
-  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
+  return `${base}.${tenths}`;
 }
 
 /** Finds all overlapping subtitle lines at `timeSec` via binary search over sorted cues. */

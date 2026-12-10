@@ -5,14 +5,14 @@ use std::time::Duration;
 use image::{DynamicImage, ImageBuffer, Rgb};
 use tempfile::tempdir;
 
-use photopeak_lib::library::db::{LibraryDb, PhotoQuery, PhotoSortField, SortDirection};
-use photopeak_lib::library::indexer::{is_supported_image, scan_folder_sync};
-use photopeak_lib::library::thumbnail::{
+use vistra_lib::library::db::{LibraryDb, PhotoQuery, PhotoSortField, SortDirection};
+use vistra_lib::library::indexer::{is_supported_image, scan_folder_sync};
+use vistra_lib::library::thumbnail::{
     apply_exif_orientation, generate_thumbnails_batch, get_or_create_thumbnail,
 };
-use photopeak_lib::library::watcher::{LibraryChangedKind, LibraryWatcher};
-use photopeak_lib::metadata::extract_metadata;
-use photopeak_lib::protocol::{parse_protocol_route, resolve_protocol_response, ProtocolRoute};
+use vistra_lib::library::watcher::{LibraryChangedKind, LibraryWatcher};
+use vistra_lib::metadata::extract_metadata;
+use vistra_lib::protocol::{parse_protocol_route, resolve_protocol_response, ProtocolRoute};
 
 fn create_test_png(path: &PathBuf, width: u32, height: u32) {
     let img: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_fn(width, height, |x, y| {

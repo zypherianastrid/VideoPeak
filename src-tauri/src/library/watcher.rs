@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::error::AppResult;
 use crate::library::indexer::is_supported_media;
+use crate::library::path_util::canonicalize_clean;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +78,7 @@ impl LibraryWatcher {
     }
 
     pub fn watch_with_mode(&mut self, dir: &Path, recursive: bool) -> AppResult<()> {
-        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let canonical = canonicalize_clean(dir);
         if canonical.is_dir() {
             if self.watched.contains(&canonical) {
                 let _ = self.watcher.unwatch(&canonical);
@@ -94,7 +95,7 @@ impl LibraryWatcher {
     }
 
     pub fn unwatch(&mut self, dir: &Path) -> AppResult<()> {
-        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let canonical = canonicalize_clean(dir);
         if self.watched.remove(&canonical) {
             let _ = self.watcher.unwatch(&canonical);
         }

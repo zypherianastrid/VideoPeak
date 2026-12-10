@@ -96,8 +96,8 @@ pub async fn render_edited_photo(
             }
         }
         // When overwriting the indexed source file, clear stale sidecar and refresh DB metadata/thumbnail
-        let same_target = std::fs::canonicalize(&dest_pb).ok()
-            == std::fs::canonicalize(&rec.path).ok();
+        let same_target = crate::library::path_util::canonicalize_clean(&dest_pb)
+            == crate::library::path_util::canonicalize_clean(&rec.path);
         if same_target {
             let _ = remove_sidecar(&rec.path);
             if let Ok(meta) = extract_metadata(&rec.path) {
@@ -187,7 +187,7 @@ pub async fn batch_export_edited(
             &options,
             |completed, total| {
                 let _ = app.emit(
-                    "mediapeak://batch-progress",
+                    "vistra://batch-progress",
                     BatchProgressEvent { completed, total },
                 );
             },

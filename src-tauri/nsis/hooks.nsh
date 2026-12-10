@@ -1,19 +1,22 @@
-; Windows 10/11 File Associations, Default Handler & Open With capability registration for all MediaPeak formats
+; Windows 10/11 File Associations, Default Handler & Open With capability registration for all Vistra formats
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; Remove legacy PhotoPeak registration if present
+  ; Remove legacy PhotoPeak and MediaPeak registrations if present
   DeleteRegValue SHCTX "Software\RegisteredApplications" "PhotoPeak"
   DeleteRegKey SHCTX "Software\PhotoPeak\Capabilities"
+  DeleteRegValue SHCTX "Software\RegisteredApplications" "MediaPeak"
+  DeleteRegKey SHCTX "Software\MediaPeak\Capabilities"
+  DeleteRegKey SHCTX "Software\Classes\MediaPeak Media"
 
-  ; Register MediaPeak ProgId & Open Command
-  WriteRegStr SHCTX "Software\Classes\MediaPeak Media" "" "MediaPeak Media File"
-  WriteRegStr SHCTX "Software\Classes\MediaPeak Media\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
-  WriteRegStr SHCTX "Software\Classes\MediaPeak Media\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+  ; Register Vistra ProgId & Open Command
+  WriteRegStr SHCTX "Software\Classes\Vistra Media" "" "Vistra Media File"
+  WriteRegStr SHCTX "Software\Classes\Vistra Media\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr SHCTX "Software\Classes\Vistra Media\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
 
-  ; Register MediaPeak Capabilities for Windows Default Apps
-  WriteRegStr SHCTX "Software\MediaPeak\Capabilities" "ApplicationName" "${PRODUCTNAME}"
-  WriteRegStr SHCTX "Software\MediaPeak\Capabilities" "ApplicationDescription" "Fast photo & video viewer, advanced video player, and non-destructive photo editor for Windows."
-  WriteRegStr SHCTX "Software\RegisteredApplications" "MediaPeak" "Software\MediaPeak\Capabilities"
+  ; Register Vistra Capabilities for Windows Default Apps
+  WriteRegStr SHCTX "Software\Vistra\Capabilities" "ApplicationName" "${PRODUCTNAME}"
+  WriteRegStr SHCTX "Software\Vistra\Capabilities" "ApplicationDescription" "Fast photo & video viewer, advanced video player, and non-destructive photo editor for Windows."
+  WriteRegStr SHCTX "Software\RegisteredApplications" "Vistra" "Software\Vistra\Capabilities"
 
   ${ForEach} $R0 0 32 + 1
     ${Switch} $R0
@@ -84,10 +87,10 @@
       ${Case} 32
         StrCpy $R1 ".mpeg"
     ${EndSwitch}
-    ; Set MediaPeak as default handler for this extension
-    WriteRegStr SHCTX "Software\Classes\$R1" "" "MediaPeak Media"
-    WriteRegStr SHCTX "Software\MediaPeak\Capabilities\FileAssociations" "$R1" "MediaPeak Media"
-    WriteRegStr SHCTX "Software\Classes\$R1\OpenWithProgids" "MediaPeak Media" ""
+    ; Set Vistra as default handler for this extension
+    WriteRegStr SHCTX "Software\Classes\$R1" "" "Vistra Media"
+    WriteRegStr SHCTX "Software\Vistra\Capabilities\FileAssociations" "$R1" "Vistra Media"
+    WriteRegStr SHCTX "Software\Classes\$R1\OpenWithProgids" "Vistra Media" ""
     WriteRegStr SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" "$R1" ""
   ${Next}
 
@@ -98,9 +101,9 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  DeleteRegValue SHCTX "Software\RegisteredApplications" "MediaPeak"
-  DeleteRegKey SHCTX "Software\MediaPeak\Capabilities"
-  DeleteRegKey SHCTX "Software\Classes\MediaPeak Media"
+  DeleteRegValue SHCTX "Software\RegisteredApplications" "Vistra"
+  DeleteRegKey SHCTX "Software\Vistra\Capabilities"
+  DeleteRegKey SHCTX "Software\Classes\Vistra Media"
   DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend

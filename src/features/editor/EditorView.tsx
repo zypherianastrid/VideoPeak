@@ -595,7 +595,7 @@ export function EditorView() {
           items={[
             {
               id: "save-sidecar",
-              label: "Simpan edit non-destruktif (.mediapeak.json)",
+              label: "Simpan edit non-destruktif (.vistra.json)",
               icon: "layers",
               onSelect: () => {
                 void persistSidecar(photo.id).then(() =>
@@ -959,7 +959,7 @@ export function EditorView() {
           </>
         }
       >
-        Semua penyesuaian, filter, markup, retouch, dan file sidecar `.mediapeak.json` akan dihapus.
+        Semua penyesuaian, filter, markup, retouch, dan file sidecar `.vistra.json` akan dihapus.
       </Dialog>
     </div>
   );

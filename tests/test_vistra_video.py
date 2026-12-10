@@ -1,4 +1,4 @@
-"""E2E Playwright verification for MediaPeak Rebrand, Video Extensions & Advanced Video Mode."""
+"""E2E Playwright verification for Vistra Rebrand, Video Extensions & Advanced Video Mode."""
 
 from __future__ import annotations
 
@@ -59,11 +59,13 @@ def run_tests() -> None:
             page.goto(BASE_URL, wait_until="networkidle")
 
             # 1. Rebrand checks
-            assert page.title() == "MediaPeak", f"Expected title 'MediaPeak', got '{page.title()}'"
+            assert page.title() == "Vistra", f"Expected title 'Vistra', got '{page.title()}'"
             titlebar_text = page.get_by_test_id("titlebar").inner_text()
-            assert "MediaPeak" in titlebar_text and "PhotoPeak" not in titlebar_text, (
-                f"Unexpected titlebar text: {titlebar_text}"
-            )
+            assert (
+                "Vistra" in titlebar_text
+                and "PhotoPeak" not in titlebar_text
+                and "MediaPeak" not in titlebar_text
+            ), f"Unexpected titlebar text: {titlebar_text}"
 
             # 2. Gallery media type filter & video items
             expect(page.get_by_test_id("media-filter-all")).to_be_visible()
@@ -199,6 +201,26 @@ def run_tests() -> None:
             page.keyboard.press("u")
             assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "false"
 
+            # Bugfix regression: Hide UI button -> pressing Escape must immediately reveal UI without exiting player
+            # (both when Effects panel was open behind hidden overlay and when no panel is open)
+            page.get_by_test_id("video-hide-ui-btn").click()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "true"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+            expect(page.get_by_test_id("video-player")).to_be_visible()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "false"
+
+            # Close Effects panel via Escape, then verify Hide UI -> Escape reveals UI without exiting player
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(80)
+            expect(page.get_by_test_id("video-advanced-panel")).to_have_count(0)
+            page.get_by_test_id("video-hide-ui-btn").click()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "true"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+            expect(page.get_by_test_id("video-player")).to_be_visible()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "false"
+
             # Test Fullscreen layout: player fills viewport & bottom controls stay inside viewport
             page.get_by_test_id("video-fullscreen-btn").click()
             page.wait_for_timeout(150)
@@ -217,7 +239,18 @@ def run_tests() -> None:
             page.keyboard.press("F11")
             page.wait_for_timeout(150)
             assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "true"
-            page.get_by_test_id("video-fullscreen-btn").click()
+
+            # Bugfix regression: while fullscreen & UI hidden, 1st Escape shows UI (stays fullscreen), 2nd Escape exits fullscreen
+            page.get_by_test_id("video-hide-ui-btn").click()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "true"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+            expect(page.get_by_test_id("video-player")).to_be_visible()
+            assert page.get_by_test_id("video-player").get_attribute("data-ui-hidden") == "false"
+            assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "true"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+            assert page.get_by_test_id("video-fullscreen-btn").get_attribute("aria-pressed") == "false"
 
             # Test Photo Viewer: filmstrip video thumbnail + click empty space outside photo returns to gallery
             page.get_by_test_id("viewer-back-btn").click()
@@ -248,7 +281,7 @@ def run_tests() -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
 
-    print("ALL MEDIAPEAK VIDEO MODE PLAYWRIGHT CHECKS PASSED")
+    print("ALL VISTRA VIDEO MODE PLAYWRIGHT CHECKS PASSED")
 
 
 if __name__ == "__main__":

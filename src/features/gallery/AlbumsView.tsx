@@ -62,10 +62,21 @@ export function AlbumsView({ onOpenPhoto }: AlbumsViewProps) {
       {albums.length === 0 ? (
         <div className={styles.emptyState} data-testid="albums-empty-state">
           <Icon name="album" size={40} />
-          <div className={styles.emptyTitle}>Belum ada album</div>
+          <div className={styles.emptyTitle}>Tidak ada album</div>
           <div className={styles.emptyHint}>
             Buat album baru untuk mengelompokkan dan menyimpan momen favorit Anda.
           </div>
+          <Button
+            variant="primary"
+            icon="plus"
+            testId="albums-empty-cta"
+            onClick={() => {
+              setAlbumName("");
+              setCreateOpen(true);
+            }}
+          >
+            Buat album baru
+          </Button>
         </div>
       ) : (
         <div className={styles.albumGrid}>

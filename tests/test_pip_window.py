@@ -1,4 +1,4 @@
-"""Verification for Opsi 1: dedicated MediaPeak Picture-in-Picture window & player sync."""
+"""Verification for Opsi 1: dedicated Vistra Picture-in-Picture window & player sync."""
 
 from __future__ import annotations
 

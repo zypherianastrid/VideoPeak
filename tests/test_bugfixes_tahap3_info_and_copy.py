@@ -50,14 +50,14 @@ def run_tests() -> None:
 
             page.goto(BASE_URL, wait_until="networkidle")
 
-            # 1. Albums empty state must say "Belum ada album", not "Tidak ada media"
+            # 1. Albums empty state must say "Tidak ada album", not "Tidak ada media"
             page.get_by_test_id("nav-item-albums").click()
             while page.locator("[aria-label^='Hapus album ']").count() > 0:
                 page.locator("[aria-label^='Hapus album ']").first.click()
                 page.wait_for_timeout(100)
             albums_empty = page.get_by_test_id("albums-empty-state")
             expect(albums_empty).to_be_visible()
-            expect(albums_empty).to_contain_text("Belum ada album")
+            expect(albums_empty).to_contain_text("Tidak ada album")
 
             # 2. Video selection hides Compare & Batch Edit and uses video/item wording
             page.get_by_test_id("nav-item-collection").click()

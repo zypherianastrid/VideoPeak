@@ -27,6 +27,7 @@ export interface PhotoItem {
   readonly rating: number;
   readonly cameraMake: string | null;
   readonly cameraModel: string | null;
+  readonly durationMs?: number | null;
 }
 
 export interface PhotoDetail extends PhotoItem {
@@ -85,6 +86,30 @@ export interface SubtitleTrack {
   readonly cues: readonly SubtitleCue[];
 }
 
+export interface VideoChapter {
+  readonly title: string;
+  readonly startSec: number;
+}
+
+export interface VideoPlaybackState {
+  readonly photoId: number;
+  readonly positionSec: number;
+  readonly durationSec: number;
+  readonly playbackRate: number;
+  readonly aspectRatio: string;
+  readonly cropMode: string;
+  readonly subTrackId: string | null;
+  readonly updatedAt: number;
+}
+
+export interface VideoBookmark {
+  readonly id: number;
+  readonly photoId: number;
+  readonly timeSec: number;
+  readonly label: string;
+  readonly createdAt: number;
+}
+
 export interface FormatAssociationInfo {
   readonly ext: string;
   readonly kind: "image" | "video";
@@ -133,12 +158,12 @@ export interface PcScanProgressEvent {
 
 /**
  * Builds a custom-protocol URL for cached thumbnails without base64 overhead.
- * On Windows WebView2, Tauri 2 maps `photopeak://` requests to `http://photopeak.localhost/...`.
+ * On Windows WebView2, Tauri 2 maps `vistra://` requests to `http://vistra.localhost/...`.
  */
 export function getThumbnailUrl(photoId: number, cacheBust?: number): string {
   const query = cacheBust !== undefined ? `?v=${cacheBust}` : "";
   if (isTauriRuntime()) {
-    return `http://mediapeak.localhost/thumb/${photoId}${query}`;
+    return `http://vistra.localhost/thumb/${photoId}${query}`;
   }
   return `/__mock__/thumb/${photoId}${query}`;
 }
@@ -149,7 +174,7 @@ export function getThumbnailUrl(photoId: number, cacheBust?: number): string {
 export function getFullImageUrl(photoId: number, cacheBust?: number): string {
   const query = cacheBust !== undefined ? `?v=${cacheBust}` : "";
   if (isTauriRuntime()) {
-    return `http://mediapeak.localhost/image/${photoId}${query}`;
+    return `http://vistra.localhost/image/${photoId}${query}`;
   }
   return `/__mock__/image/${photoId}${query}`;
 }
@@ -255,16 +280,72 @@ export async function movePhotosToDir(
   return invoke<number>("move_photos_to_dir", { photoIds, destDir });
 }
 
-export async function openInExplorer(path: string): Promise<void> {
-  await invoke("open_in_explorer", { path });
+export interface OpenInExplorerTarget {
+  readonly photoId?: number;
+  readonly folderId?: number;
+  readonly path?: string;
 }
 
-export async function openExternalPlayer(path: string): Promise<void> {
-  await invoke("open_external_player", { path });
+export async function openInExplorer(target: OpenInExplorerTarget): Promise<void> {
+  await invoke("open_in_explorer", {
+    photoId: target.photoId ?? null,
+    folderId: target.folderId ?? null,
+    path: target.path ?? null,
+  });
+}
+
+export async function openExternalPlayer(photoId: number): Promise<void> {
+  await invoke("open_external_player", { photoId });
+}
+
+export async function saveVideoFrame(
+  path: string,
+  bytes: Uint8Array | readonly number[],
+): Promise<string> {
+  return invoke<string>("save_video_frame", {
+    path,
+    bytes: Array.isArray(bytes) ? bytes : Array.from(bytes),
+  });
 }
 
 export async function getVideoSubtitles(photoId: number): Promise<readonly SubtitleTrack[]> {
   return invoke<SubtitleTrack[]>("get_video_subtitles", { photoId });
+}
+
+export async function getVideoChapters(photoId: number): Promise<readonly VideoChapter[]> {
+  return invoke<VideoChapter[]>("get_video_chapters", { photoId });
+}
+
+export async function setVideoDurationMs(photoId: number, durationMs: number): Promise<void> {
+  await invoke("set_video_duration_ms", { photoId, durationMs });
+}
+
+export async function getVideoPlaybackState(photoId: number): Promise<VideoPlaybackState | null> {
+  return invoke<VideoPlaybackState | null>("get_video_playback_state", { photoId });
+}
+
+export async function saveVideoPlaybackState(playbackState: VideoPlaybackState): Promise<void> {
+  await invoke("save_video_playback_state", { playbackState });
+}
+
+export async function listVideoBookmarks(photoId: number): Promise<readonly VideoBookmark[]> {
+  return invoke<VideoBookmark[]>("list_video_bookmarks", { photoId });
+}
+
+export async function addVideoBookmark(
+  photoId: number,
+  timeSec: number,
+  label: string,
+): Promise<VideoBookmark> {
+  return invoke<VideoBookmark>("add_video_bookmark", { photoId, timeSec, label });
+}
+
+export async function renameVideoBookmark(bookmarkId: number, label: string): Promise<void> {
+  await invoke("rename_video_bookmark", { bookmarkId, label });
+}
+
+export async function deleteVideoBookmark(bookmarkId: number): Promise<void> {
+  await invoke("delete_video_bookmark", { bookmarkId });
 }
 
 export async function loadSubtitleFile(path: string): Promise<SubtitleTrack> {
@@ -336,17 +417,17 @@ export async function cancelPcScan(): Promise<void> {
 export async function onPcScanProgress(
   handler: (event: PcScanProgressEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<PcScanProgressEvent>("mediapeak://pc-scan-progress", (e) => handler(e.payload));
+  return listen<PcScanProgressEvent>("vistra://pc-scan-progress", (e) => handler(e.payload));
 }
 
 export async function onIndexProgress(
   handler: (event: IndexProgressEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<IndexProgressEvent>("mediapeak://index-progress", (e) => handler(e.payload));
+  return listen<IndexProgressEvent>("vistra://index-progress", (e) => handler(e.payload));
 }
 
 export async function onLibraryChanged(
   handler: (event: LibraryChangedEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<LibraryChangedEvent>("mediapeak://library-changed", (e) => handler(e.payload));
+  return listen<LibraryChangedEvent>("vistra://library-changed", (e) => handler(e.payload));
 }

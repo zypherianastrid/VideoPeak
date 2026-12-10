@@ -23,6 +23,7 @@ import { isTauriRuntime } from "../../lib/ipc/window";
 import { useTranslation } from "../../i18n/useTranslation";
 import {
   useLibraryStore,
+  type DateGroupingMode,
   type GridAspectRatio,
   type GridDensity,
   type MediaTypeFilter,
@@ -91,6 +92,18 @@ export function GalleryView({
   const thumbSize = useLibraryStore((s) => s.thumbSize);
   const gridDensity = useLibraryStore((s) => s.gridDensity);
   const gridRatio = useLibraryStore((s) => s.gridRatio);
+  const dateGroupingMode = useLibraryStore((s) => s.dateGroupingMode);
+  const scrollContextKey = favoritesMode
+    ? "favorites"
+    : selectedAlbumId !== null
+      ? `album:${selectedAlbumId}`
+      : selectedFolderId !== null
+        ? `folder:${selectedFolderId}`
+        : "collection";
+  const savedScrollTop = useLibraryStore((s) => s.scrollOffsets[scrollContextKey] ?? 0);
+  const setScrollOffset = useLibraryStore((s) => s.setScrollOffset);
+  const setDateGroupingMode = useLibraryStore((s) => s.setDateGroupingMode);
+  const resetFilters = useLibraryStore((s) => s.resetFilters);
   const selectedIds = useLibraryStore((s) => s.selectedIds);
   const albums = useLibraryStore((s) => s.albums);
   const indexProgress = useLibraryStore((s) => s.indexProgress);
@@ -312,6 +325,20 @@ export function GalleryView({
               ]}
             />
 
+            <Select<DateGroupingMode>
+              value={dateGroupingMode}
+              onValueChange={setDateGroupingMode}
+              ariaLabel="Pengelompokan tanggal"
+              triggerTestId="date-grouping-select"
+              options={[
+                { value: "auto", label: "Grup: Otomatis", testId: "group-opt-auto" },
+                { value: "day", label: "Grup: Harian", testId: "group-opt-day" },
+                { value: "month", label: "Grup: Bulanan", testId: "group-opt-month" },
+                { value: "year", label: "Grup: Tahunan", testId: "group-opt-year" },
+                { value: "flat", label: "Tanpa grup", testId: "group-opt-flat" },
+              ]}
+            />
+
             <IconButton
               icon={sortDir === "desc" ? "chevron-down" : "chevron-up"}
               ariaLabel="Ubah arah urutan"
@@ -519,6 +546,19 @@ export function GalleryView({
           {...(isCollectionTab
             ? { totalCount: total, onLoadMore: () => void loadMoreCollection() }
             : {})}
+          groupingMode={dateGroupingMode}
+          scrollContextKey={scrollContextKey}
+          initialScrollTop={savedScrollTop}
+          onScrollOffsetChange={(top) => setScrollOffset(scrollContextKey, top)}
+          hasActiveFilters={
+            search.trim().length > 0 ||
+            mediaType !== "all" ||
+            filterExtensions.length > 0 ||
+            filterMinRating > 0
+          }
+          onResetFilters={resetFilters}
+          onAddFolder={() => void handleAddFolder()}
+          onScanPc={() => void scanAllPcPhotos()}
           selectedIds={selectedIds}
           thumbSize={thumbSize}
           density={gridDensity}
@@ -533,7 +573,7 @@ export function GalleryView({
           onToggleFavorite={(id, next) => void togglePhotoFavorite(id, next)}
           {...(onOpenPhoto ? { onOpenPhoto } : {})}
           onRequestDeleteSelected={() => setDeleteOpen(true)}
-          onOpenInExplorer={(path) => void libraryAdapter.openInExplorer(path)}
+          onOpenInExplorer={(photoId) => void libraryAdapter.openInExplorer({ photoId })}
           onScrubberSync={handleScrubberSync}
         />
       </div>

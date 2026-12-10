@@ -7,6 +7,7 @@ use walkdir::WalkDir;
 
 use crate::error::AppResult;
 use crate::library::db::{LibraryDb, LibraryFolder};
+use crate::library::path_util::canonicalize_clean;
 use crate::library::thumbnail::generate_thumbnails_batch;
 use crate::metadata::extract_metadata;
 
@@ -163,7 +164,7 @@ where
     let prepared: Vec<ScanItem> = files
         .par_iter()
         .filter_map(|path| {
-            let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            let canonical = canonicalize_clean(path);
             let canonical_str = canonical.to_string_lossy().to_string();
             if let Some(prev) = existing_sync.get(&canonical_str) {
                 if let Ok(fs_meta) = std::fs::metadata(&canonical) {
@@ -284,7 +285,7 @@ pub fn discover_pc_photo_roots() -> Vec<PathBuf> {
 
     let mut push_unique = |p: PathBuf| {
         if p.is_dir() {
-            let canonical = std::fs::canonicalize(&p).unwrap_or(p);
+            let canonical = canonicalize_clean(&p);
             let key = canonical.to_string_lossy().to_lowercase();
             if seen.insert(key) {
                 roots.push(canonical);
@@ -438,8 +439,7 @@ where
                 continue;
             }
 
-            let canonical =
-                std::fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path().to_path_buf());
+            let canonical = canonicalize_clean(entry.path());
             let c_str = canonical.to_string_lossy().to_string();
             let c_lower = c_str.to_lowercase();
             if !seen_photos.insert(c_lower.clone()) {

@@ -2,6 +2,7 @@ pub mod commands;
 pub mod error;
 pub mod imaging;
 pub mod library;
+pub mod logging;
 pub mod metadata;
 pub mod protocol;
 pub mod state;
@@ -10,9 +11,24 @@ pub mod theme;
 use std::path::Path;
 
 use library::db::LibraryDb;
+use library::path_util::canonicalize_clean;
 use library::watcher::{LibraryChangedKind, LibraryWatcher};
 use state::AppState;
 use tauri::{Emitter, Manager};
+
+pub fn allowed_cors_origin(origin: Option<&str>) -> Option<&'static str> {
+    match origin?.trim() {
+        "http://tauri.localhost" => Some("http://tauri.localhost"),
+        "https://tauri.localhost" => Some("https://tauri.localhost"),
+        "http://vistra.localhost" => Some("http://vistra.localhost"),
+        "https://vistra.localhost" => Some("https://vistra.localhost"),
+        #[cfg(debug_assertions)]
+        "http://127.0.0.1:1420" => Some("http://127.0.0.1:1420"),
+        #[cfg(debug_assertions)]
+        "http://localhost:1420" => Some("http://localhost:1420"),
+        _ => None,
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -20,7 +36,6 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -40,7 +55,7 @@ pub fn run() {
                         let _ = pip.close();
                     }
                 } else if window.label() == "pip" {
-                    let _ = window.app_handle().emit_to("main", "mediapeak://pip-destroyed", ());
+                    let _ = window.app_handle().emit_to("main", "vistra://pip-destroyed", ());
                 }
             }
         });
@@ -53,12 +68,12 @@ pub fn run() {
         }
         let extra_args: Vec<String> = argv.into_iter().skip(1).collect();
         if !extra_args.is_empty() {
-            let _ = app.emit("mediapeak://open-args", extra_args);
+            let _ = app.emit("vistra://open-args", extra_args);
         }
     }));
 
     builder
-        .register_asynchronous_uri_scheme_protocol("mediapeak", |ctx, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("vistra", |ctx, request, responder| {
             let app_handle = ctx.app_handle().clone();
             let method = request.method().as_str().to_string();
             let uri_path = request.uri().path().to_string();
@@ -67,16 +82,21 @@ pub fn run() {
                 .get("range")
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
+            let cors_origin = allowed_cors_origin(
+                request.headers().get("origin").and_then(|v| v.to_str().ok()),
+            );
 
             tauri::async_runtime::spawn(async move {
                 if method.eq_ignore_ascii_case("OPTIONS") {
-                    if let Ok(resp) = tauri::http::Response::builder()
+                    let mut builder = tauri::http::Response::builder()
                         .status(204)
-                        .header("Access-Control-Allow-Origin", "*")
                         .header("Access-Control-Allow-Methods", "GET, OPTIONS")
                         .header("Access-Control-Allow-Headers", "Range, Content-Type")
-                        .body(Vec::new())
-                    {
+                        .header("Vary", "Origin");
+                    if let Some(origin) = cors_origin {
+                        builder = builder.header("Access-Control-Allow-Origin", origin);
+                    }
+                    if let Ok(resp) = builder.body(Vec::new()) {
                         responder.respond(resp);
                     }
                     return;
@@ -115,9 +135,12 @@ pub fn run() {
                             .header("Accept-Ranges", "bytes")
                             .header("Content-Length", payload.bytes.len().to_string())
                             .header("Cache-Control", "public, max-age=31536000")
-                            .header("Access-Control-Allow-Origin", "*")
                             .header("Access-Control-Allow-Methods", "GET, OPTIONS")
-                            .header("Access-Control-Allow-Headers", "Range, Content-Type");
+                            .header("Access-Control-Allow-Headers", "Range, Content-Type")
+                            .header("Vary", "Origin");
+                        if let Some(origin) = cors_origin {
+                            builder = builder.header("Access-Control-Allow-Origin", origin);
+                        }
                         if let Some(ref cr) = payload.content_range {
                             builder = builder.header("Content-Range", cr.as_str());
                         }
@@ -126,12 +149,14 @@ pub fn run() {
                         }
                     }
                     _ => {
-                        if let Ok(resp) = tauri::http::Response::builder()
+                        let mut builder = tauri::http::Response::builder()
                             .status(404)
                             .header("Content-Type", "text/plain")
-                            .header("Access-Control-Allow-Origin", "*")
-                            .body(b"Not found".to_vec())
-                        {
+                            .header("Vary", "Origin");
+                        if let Some(origin) = cors_origin {
+                            builder = builder.header("Access-Control-Allow-Origin", origin);
+                        }
+                        if let Ok(resp) = builder.body(b"Not found".to_vec()) {
                             responder.respond(resp);
                         }
                     }
@@ -142,18 +167,25 @@ pub fn run() {
             let data_dir = if commands::is_e2e_active() {
                 std::env::var("APP_E2E_DATA_DIR")
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| std::env::temp_dir().join("mediapeak-e2e-data"))
+                    .unwrap_or_else(|_| std::env::temp_dir().join("vistra-e2e-data"))
             } else {
                 app.path()
                     .app_local_data_dir()
-                    .unwrap_or_else(|_| std::env::temp_dir().join("mediapeak"))
+                    .unwrap_or_else(|_| std::env::temp_dir().join("vistra"))
             };
-            let db_path = data_dir.join("mediapeak.db");
-            let legacy_db = data_dir.join("photopeak.db");
-            if !db_path.exists() && legacy_db.exists() {
-                let _ = std::fs::copy(&legacy_db, &db_path);
+            let db_path = data_dir.join("vistra.db");
+            let legacy_mediapeak_db = data_dir.join("mediapeak.db");
+            let legacy_photopeak_db = data_dir.join("photopeak.db");
+            if !db_path.exists() {
+                if legacy_mediapeak_db.exists() {
+                    let _ = std::fs::copy(&legacy_mediapeak_db, &db_path);
+                } else if legacy_photopeak_db.exists() {
+                    let _ = std::fs::copy(&legacy_photopeak_db, &db_path);
+                }
             }
             let cache_dir = data_dir.join("cache");
+            logging::init_logging(&data_dir.join("logs"));
+            logging::log_info("Vistra backend starting");
 
             let db = LibraryDb::open(&db_path)?;
             let app_state = AppState::new(initial_args, db.clone(), cache_dir.clone());
@@ -190,8 +222,7 @@ pub fn run() {
                                             any_changed = true;
                                         }
                                     } else {
-                                        let canonical = std::fs::canonicalize(path)
-                                            .unwrap_or_else(|_| path.to_path_buf());
+                                        let canonical = canonicalize_clean(path);
                                         if let Ok(Some(folder)) =
                                             db_inner.find_folder_for_path(&canonical)
                                         {
@@ -217,7 +248,7 @@ pub fn run() {
                             .await
                             .unwrap_or(false);
                             if changed {
-                                let _ = handle_emit.emit("mediapeak://library-changed", evt);
+                                let _ = handle_emit.emit("vistra://library-changed", evt);
                             }
                         });
                     }) {
@@ -242,7 +273,7 @@ pub fn run() {
                     .unwrap_or(0);
                 if removed > 0 {
                     let _ = app_prune.emit(
-                        "mediapeak://library-changed",
+                        "vistra://library-changed",
                         library::watcher::LibraryChangedEvent {
                             kind: LibraryChangedKind::Removed,
                             paths: Vec::new(),
@@ -254,14 +285,17 @@ pub fn run() {
             app.manage(app_state);
             theme::spawn_windows_accent_watcher(app.handle().clone());
 
-            // Auto-register MediaPeak file associations (33 image/video formats) in HKCU on startup
+            // Auto-register Vistra file associations (33 image/video formats) in HKCU on startup
             if !commands::is_e2e_active() {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
-                    let _ = tokio::task::spawn_blocking(
+                    if let Err(err) = tokio::task::spawn_blocking(
                         library::file_assoc::register_current_exe_file_associations,
                     )
-                    .await;
+                    .await
+                    {
+                        logging::log_warn(&format!("Startup file_assoc join failed: {err}"));
+                    }
                 });
             }
 
@@ -271,8 +305,12 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
                 if let Some(win) = safety_app.get_webview_window("main") {
                     if !win.is_visible().unwrap_or(true) {
-                        let _ = win.show();
-                        let _ = win.set_focus();
+                        if let Err(err) = win.show() {
+                            logging::log_warn(&format!("Safety reveal show failed: {err}"));
+                        }
+                        if let Err(err) = win.set_focus() {
+                            logging::log_warn(&format!("Safety reveal focus failed: {err}"));
+                        }
                     }
                 }
             });
@@ -283,6 +321,7 @@ pub fn run() {
             commands::get_app_info,
             commands::get_launch_args,
             commands::get_windows_accent_color,
+            commands::set_window_mica,
             commands::get_e2e_config,
             commands::reveal_main_window,
             commands::open_pip_window,
@@ -312,7 +351,9 @@ pub fn run() {
             commands::library::move_photos_to_dir,
             commands::library::open_in_explorer,
             commands::library::open_external_player,
+            commands::library::save_video_frame,
             commands::library::get_video_subtitles,
+            commands::library::get_video_chapters,
             commands::library::load_subtitle_file,
             commands::library::get_file_association_status,
             commands::library::register_file_associations,
@@ -325,6 +366,13 @@ pub fn run() {
             commands::library::copy_rgba_to_clipboard,
             commands::library::scan_all_pc_photos,
             commands::library::cancel_pc_scan,
+            commands::library::set_video_duration_ms,
+            commands::library::get_video_playback_state,
+            commands::library::save_video_playback_state,
+            commands::library::list_video_bookmarks,
+            commands::library::add_video_bookmark,
+            commands::library::rename_video_bookmark,
+            commands::library::delete_video_bookmark,
             commands::imaging::auto_enhance_photo,
             commands::imaging::auto_white_balance_photo,
             commands::imaging::render_edited_photo,
@@ -334,7 +382,7 @@ pub fn run() {
             commands::imaging::batch_export_edited,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running MediaPeak tauri application");
+        .expect("error while running Vistra tauri application");
 }
 
 #[cfg(test)]
@@ -369,5 +417,23 @@ mod tests {
         // In release builds without the `e2e` feature, is_e2e_active() is statically false.
         #[cfg(not(any(debug_assertions, feature = "e2e")))]
         assert!(!super::commands::is_e2e_active());
+    }
+
+    #[test]
+    fn cors_origin_allows_only_tauri_and_vistra_origins() {
+        assert_eq!(
+            super::allowed_cors_origin(Some("http://tauri.localhost")),
+            Some("http://tauri.localhost")
+        );
+        assert_eq!(
+            super::allowed_cors_origin(Some("https://tauri.localhost")),
+            Some("https://tauri.localhost")
+        );
+        assert_eq!(
+            super::allowed_cors_origin(Some("http://vistra.localhost")),
+            Some("http://vistra.localhost")
+        );
+        assert_eq!(super::allowed_cors_origin(Some("https://evil.example")), None);
+        assert_eq!(super::allowed_cors_origin(None), None);
     }
 }

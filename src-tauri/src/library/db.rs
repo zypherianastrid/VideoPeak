@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::library::path_util::{canonicalize_clean, normalize_windows_path, normalize_windows_path_str};
 use crate::metadata::ExtractedMetadata;
 
 fn default_true() -> bool {
@@ -39,6 +40,7 @@ pub struct PhotoItem {
     pub orientation: i64,
     pub taken_at: i64,
     pub modified_at: i64,
+    pub duration_ms: Option<i64>,
     pub is_favorite: bool,
     pub rating: i64,
     pub camera_make: Option<String>,
@@ -118,6 +120,29 @@ pub struct PhotoPathRecord {
     pub thumb_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoPlaybackState {
+    pub photo_id: i64,
+    pub position_sec: f64,
+    pub duration_sec: f64,
+    pub playback_rate: f64,
+    pub aspect_ratio: String,
+    pub crop_mode: String,
+    pub sub_track_id: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoBookmark {
+    pub id: i64,
+    pub photo_id: i64,
+    pub time_sec: f64,
+    pub label: String,
+    pub created_at: i64,
+}
+
 // [OPTIMASI-#2] Ringkasan metadata untuk skip re-scan file yang tidak berubah.
 #[derive(Debug, Clone)]
 pub struct ExistingPhotoSyncInfo {
@@ -147,7 +172,8 @@ fn windows_path_variants(path: &Path) -> (String, String) {
 
 #[derive(Clone)]
 pub struct LibraryDb {
-    conn: Arc<Mutex<Connection>>,
+    write_conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
 }
 
 fn now_ms() -> i64 {
@@ -160,26 +186,49 @@ fn now_ms() -> i64 {
 impl LibraryDb {
     pub fn open(db_path: &Path) -> AppResult<Self> {
         if let Some(parent) = db_path.parent() {
-            std::fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
         }
-        let conn = Connection::open(db_path)?;
+        let write_conn = Connection::open(db_path)?;
         // [OPTIMASI-#2] Busy timeout mencegah error SQLITE_BUSY saat watcher, indexer, dan UI bersamaan.
-        conn.busy_timeout(Duration::from_millis(5000))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        write_conn.busy_timeout(Duration::from_millis(5000))?;
+        write_conn.pragma_update(None, "journal_mode", "WAL")?;
+        write_conn.pragma_update(None, "foreign_keys", "ON")?;
+        write_conn.pragma_update(None, "synchronous", "NORMAL")?;
+
+        let write_arc = Arc::new(Mutex::new(write_conn));
+        let is_memory = db_path.to_str() == Some(":memory:");
+        let read_arc = if is_memory {
+            write_arc.clone()
+        } else {
+            let rconn = Connection::open(db_path)?;
+            rconn.busy_timeout(Duration::from_millis(5000))?;
+            rconn.pragma_update(None, "journal_mode", "WAL")?;
+            rconn.pragma_update(None, "foreign_keys", "ON")?;
+            rconn.pragma_update(None, "synchronous", "NORMAL")?;
+            rconn.pragma_update(None, "query_only", "ON")?;
+            Arc::new(Mutex::new(rconn))
+        };
 
         let db = Self {
-            conn: Arc::new(Mutex::new(conn)),
+            write_conn: write_arc,
+            read_conn: read_arc,
         };
         db.init_schema()?;
         Ok(db)
     }
 
     fn lock(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
-        self.conn
+        self.write_conn
             .lock()
-            .map_err(|e| AppError::Internal(format!("DB mutex poisoned: {e}")))
+            .map_err(|e| AppError::Internal(format!("DB write mutex poisoned: {e}")))
+    }
+
+    fn read_lock(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
+        self.read_conn
+            .lock()
+            .map_err(|e| AppError::Internal(format!("DB read mutex poisoned: {e}")))
     }
 
     fn init_schema(&self) -> AppResult<()> {
@@ -257,6 +306,27 @@ impl LibraryDb {
             CREATE INDEX IF NOT EXISTS idx_photo_tags_tag_id ON photo_tags(tag_id);
             CREATE INDEX IF NOT EXISTS idx_album_photos_photo_id ON album_photos(photo_id);
             CREATE INDEX IF NOT EXISTS idx_photos_taken_id ON photos(taken_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS video_playback_state (
+                photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+                position_sec REAL NOT NULL DEFAULT 0,
+                duration_sec REAL NOT NULL DEFAULT 0,
+                playback_rate REAL NOT NULL DEFAULT 1.0,
+                aspect_ratio TEXT NOT NULL DEFAULT 'default',
+                crop_mode TEXT NOT NULL DEFAULT 'default',
+                sub_track_id TEXT,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS video_bookmarks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                time_sec REAL NOT NULL,
+                label TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_video_bookmarks_photo ON video_bookmarks(photo_id, time_sec ASC);
             ",
         )?;
 
@@ -287,6 +357,78 @@ impl LibraryDb {
             )?;
         }
 
+        let mut has_duration_ms = false;
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(photos)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            for col in cols.flatten() {
+                if col == "duration_ms" {
+                    has_duration_ms = true;
+                    break;
+                }
+            }
+        }
+        if !has_duration_ms {
+            conn.execute("ALTER TABLE photos ADD COLUMN duration_ms INTEGER", [])?;
+        }
+
+        // Normalize legacy verbatim \\?\ paths stored in folders and photos
+        let legacy_folders: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, path FROM folders WHERE path LIKE '\\\\?\\\\%'",
+            )?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.flatten().collect()
+        };
+        for (fid, raw_path) in legacy_folders {
+            let clean = normalize_windows_path_str(&raw_path);
+            if clean != raw_path {
+                let existing_id: Option<i64> = conn
+                    .query_row("SELECT id FROM folders WHERE path = ?1", params![clean], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                if let Some(target_id) = existing_id {
+                    let _ = conn.execute(
+                        "UPDATE OR IGNORE photos SET folder_id = ?1 WHERE folder_id = ?2",
+                        params![target_id, fid],
+                    );
+                    let _ = conn.execute("DELETE FROM folders WHERE id = ?1", params![fid]);
+                } else {
+                    let _ = conn.execute(
+                        "UPDATE folders SET path = ?1 WHERE id = ?2",
+                        params![clean, fid],
+                    );
+                }
+            }
+        }
+
+        let legacy_photos: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, path FROM photos WHERE path LIKE '\\\\?\\\\%'",
+            )?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.flatten().collect()
+        };
+        for (pid, raw_path) in legacy_photos {
+            let clean = normalize_windows_path_str(&raw_path);
+            if clean != raw_path {
+                let exists_clean: Option<i64> = conn
+                    .query_row("SELECT id FROM photos WHERE path = ?1", params![clean], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                if exists_clean.is_some() {
+                    let _ = conn.execute("DELETE FROM photos WHERE id = ?1", params![pid]);
+                } else {
+                    let _ = conn.execute(
+                        "UPDATE photos SET path = ?1 WHERE id = ?2",
+                        params![clean, pid],
+                    );
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -300,7 +442,7 @@ impl LibraryDb {
         recursive: bool,
         origin: &str,
     ) -> AppResult<LibraryFolder> {
-        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canonical = canonicalize_clean(path);
         if !canonical.is_dir() {
             return Err(AppError::InvalidPath(format!(
                 "Folder not found: {}",
@@ -356,7 +498,7 @@ impl LibraryDb {
     }
 
     pub fn list_folders(&self) -> AppResult<Vec<LibraryFolder>> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let mut stmt = conn.prepare(
             "SELECT f.id, f.path, f.name, f.added_at,
                     (SELECT COUNT(*) FROM photos p WHERE p.folder_id = f.id) as photo_count,
@@ -379,8 +521,7 @@ impl LibraryDb {
 
     pub fn find_folder_for_path(&self, file_path: &Path) -> AppResult<Option<LibraryFolder>> {
         let folders = self.list_folders()?;
-        let canonical =
-            std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
+        let canonical = canonicalize_clean(file_path);
         let file_str = canonical.to_string_lossy().to_lowercase();
         let file_parent = canonical
             .parent()
@@ -410,13 +551,14 @@ impl LibraryDb {
         meta: &ExtractedMetadata,
         thumb_path: Option<&Path>,
     ) -> AppResult<i64> {
-        let path_str = path.to_string_lossy().to_string();
-        let file_name = path
+        let clean_path = normalize_windows_path(path);
+        let path_str = clean_path.to_string_lossy().to_string();
+        let file_name = clean_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unknown")
             .to_string();
-        let extension = path
+        let extension = clean_path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("")
@@ -428,12 +570,12 @@ impl LibraryDb {
         conn.execute(
             "INSERT INTO photos (
                 folder_id, path, file_name, extension, size_bytes, width, height, orientation,
-                taken_at, modified_at, camera_make, camera_model, lens_model, iso, aperture,
+                taken_at, modified_at, duration_ms, camera_make, camera_model, lens_model, iso, aperture,
                 shutter_speed, focal_length, gps_lat, gps_lng, thumb_path, indexed_at
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                ?16, ?17, ?18, ?19, ?20, ?21
+                ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                ?17, ?18, ?19, ?20, ?21, ?22
             )
             ON CONFLICT(path) DO UPDATE SET
                 folder_id = excluded.folder_id,
@@ -445,6 +587,7 @@ impl LibraryDb {
                 orientation = excluded.orientation,
                 taken_at = excluded.taken_at,
                 modified_at = excluded.modified_at,
+                duration_ms = COALESCE(excluded.duration_ms, photos.duration_ms),
                 camera_make = excluded.camera_make,
                 camera_model = excluded.camera_model,
                 lens_model = excluded.lens_model,
@@ -467,6 +610,7 @@ impl LibraryDb {
                 i64::from(meta.orientation),
                 meta.taken_at,
                 meta.modified_at,
+                meta.duration_ms,
                 meta.camera_make,
                 meta.camera_model,
                 meta.lens_model,
@@ -505,12 +649,12 @@ impl LibraryDb {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO photos (
                     folder_id, path, file_name, extension, size_bytes, width, height, orientation,
-                    taken_at, modified_at, camera_make, camera_model, lens_model, iso, aperture,
+                    taken_at, modified_at, duration_ms, camera_make, camera_model, lens_model, iso, aperture,
                     shutter_speed, focal_length, gps_lat, gps_lng, thumb_path, indexed_at
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                    ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                    ?16, ?17, ?18, ?19, NULL, ?20
+                    ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                    ?17, ?18, ?19, ?20, NULL, ?21
                 )
                 ON CONFLICT(path) DO UPDATE SET
                     folder_id = excluded.folder_id,
@@ -522,6 +666,7 @@ impl LibraryDb {
                     orientation = excluded.orientation,
                     taken_at = excluded.taken_at,
                     modified_at = excluded.modified_at,
+                    duration_ms = COALESCE(excluded.duration_ms, photos.duration_ms),
                     camera_make = excluded.camera_make,
                     camera_model = excluded.camera_model,
                     lens_model = excluded.lens_model,
@@ -535,13 +680,14 @@ impl LibraryDb {
                 RETURNING id",
             )?;
             for (folder_id, path, meta) in items {
-                let path_str = path.to_string_lossy().to_string();
-                let file_name = path
+                let clean_path = normalize_windows_path(path);
+                let path_str = clean_path.to_string_lossy().to_string();
+                let file_name = clean_path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("unknown")
                     .to_string();
-                let extension = path
+                let extension = clean_path
                     .extension()
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
@@ -558,6 +704,7 @@ impl LibraryDb {
                         i64::from(meta.orientation),
                         meta.taken_at,
                         meta.modified_at,
+                        meta.duration_ms,
                         meta.camera_make,
                         meta.camera_model,
                         meta.lens_model,
@@ -571,7 +718,7 @@ impl LibraryDb {
                     ],
                     |row| row.get(0),
                 )?;
-                out.push((id, path.clone(), meta.orientation));
+                out.push((id, clean_path, meta.orientation));
             }
         }
         tx.commit()?;
@@ -681,7 +828,7 @@ impl LibraryDb {
     }
 
     pub fn list_paths_for_folder(&self, folder_id: i64) -> AppResult<Vec<String>> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let mut stmt = conn.prepare("SELECT path FROM photos WHERE folder_id = ?1")?;
         let rows = stmt.query_map(params![folder_id], |row| row.get(0))?;
         rows.collect::<Result<Vec<String>, _>>()
@@ -693,7 +840,7 @@ impl LibraryDb {
         &self,
         folder_id: i64,
     ) -> AppResult<HashMap<String, ExistingPhotoSyncInfo>> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let mut stmt = conn.prepare(
             "SELECT path, id, orientation, size_bytes, modified_at, thumb_path FROM photos WHERE folder_id = ?1",
         )?;
@@ -721,7 +868,7 @@ impl LibraryDb {
     }
 
     pub fn get_photo_path_record(&self, photo_id: i64) -> AppResult<PhotoPathRecord> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         conn.query_row(
             "SELECT id, path, orientation, thumb_path FROM photos WHERE id = ?1",
             params![photo_id],
@@ -731,7 +878,7 @@ impl LibraryDb {
                 let thumb: Option<String> = row.get(3)?;
                 Ok(PhotoPathRecord {
                     id: row.get(0)?,
-                    path: PathBuf::from(path),
+                    path: normalize_windows_path(Path::new(&path)),
                     orientation: orientation.clamp(1, 8) as u8,
                     thumb_path: thumb.map(PathBuf::from),
                 })
@@ -774,7 +921,9 @@ impl LibraryDb {
             }
         }
         if let Some(ref exts) = query.extensions {
-            if !exts.is_empty() {
+            if exts.is_empty() {
+                clauses.push("1 = 0".to_string());
+            } else {
                 let placeholders = vec!["?"; exts.len()].join(", ");
                 clauses.push(format!("p.extension IN ({placeholders})"));
                 for ext in exts {
@@ -815,7 +964,7 @@ impl LibraryDb {
             SortDirection::Desc => "DESC",
         };
 
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let count_sql = format!("SELECT COUNT(*) FROM photos p {where_sql}");
         let total: i64 = conn.query_row(
             &count_sql,
@@ -832,7 +981,7 @@ impl LibraryDb {
         let select_sql = format!(
             "SELECT p.id, p.folder_id, p.path, p.file_name, p.extension, p.size_bytes,
                     p.width, p.height, p.orientation, p.taken_at, p.modified_at,
-                    p.is_favorite, p.rating, p.camera_make, p.camera_model
+                    p.is_favorite, p.rating, p.camera_make, p.camera_model, p.duration_ms
              FROM photos p
              {where_sql}
              ORDER BY {order_col} {order_dir}, p.id {order_dir}
@@ -854,6 +1003,7 @@ impl LibraryDb {
                 orientation: row.get(8)?,
                 taken_at: row.get(9)?,
                 modified_at: row.get(10)?,
+                duration_ms: row.get(15)?,
                 is_favorite: fav_int != 0,
                 rating: row.get(12)?,
                 camera_make: row.get(13)?,
@@ -869,14 +1019,14 @@ impl LibraryDb {
     }
 
     pub fn get_photo_detail(&self, photo_id: i64) -> AppResult<PhotoDetail> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let mut detail = conn
             .query_row(
                 "SELECT id, folder_id, path, file_name, extension, size_bytes,
                         width, height, orientation, taken_at, modified_at,
                         is_favorite, rating, camera_make, camera_model,
                         lens_model, iso, aperture, shutter_speed, focal_length,
-                        gps_lat, gps_lng, description
+                        gps_lat, gps_lng, description, duration_ms
                  FROM photos WHERE id = ?1",
                 params![photo_id],
                 |row| {
@@ -894,6 +1044,7 @@ impl LibraryDb {
                             orientation: row.get(8)?,
                             taken_at: row.get(9)?,
                             modified_at: row.get(10)?,
+                            duration_ms: row.get(23)?,
                             is_favorite: fav_int != 0,
                             rating: row.get(12)?,
                             camera_make: row.get(13)?,
@@ -973,7 +1124,7 @@ impl LibraryDb {
     }
 
     pub fn list_albums(&self) -> AppResult<Vec<AlbumItem>> {
-        let conn = self.lock()?;
+        let conn = self.read_lock()?;
         let mut stmt = conn.prepare(
             "SELECT a.id, a.name,
                     COALESCE(a.cover_photo_id, (SELECT ap.photo_id FROM album_photos ap WHERE ap.album_id = a.id ORDER BY ap.position ASC LIMIT 1)) as cover,
@@ -1078,8 +1229,9 @@ impl LibraryDb {
         new_path: &Path,
         new_folder_id: Option<i64>,
     ) -> AppResult<()> {
-        let path_str = new_path.to_string_lossy().to_string();
-        let file_name = new_path
+        let clean = normalize_windows_path(new_path);
+        let path_str = clean.to_string_lossy().to_string();
+        let file_name = clean
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unknown")
@@ -1109,6 +1261,145 @@ impl LibraryDb {
         tx.commit()?;
         Ok(removed)
     }
+
+    pub fn update_video_duration_ms(&self, photo_id: i64, duration_ms: i64) -> AppResult<()> {
+        if duration_ms <= 0 {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE photos SET duration_ms = ?1 WHERE id = ?2",
+            params![duration_ms, photo_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_video_playback_state(&self, state: &VideoPlaybackState) -> AppResult<()> {
+        let now = now_ms();
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO video_playback_state (
+                photo_id, position_sec, duration_sec, playback_rate, aspect_ratio, crop_mode, sub_track_id, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(photo_id) DO UPDATE SET
+                position_sec = excluded.position_sec,
+                duration_sec = excluded.duration_sec,
+                playback_rate = excluded.playback_rate,
+                aspect_ratio = excluded.aspect_ratio,
+                crop_mode = excluded.crop_mode,
+                sub_track_id = excluded.sub_track_id,
+                updated_at = excluded.updated_at",
+            params![
+                state.photo_id,
+                state.position_sec.max(0.0),
+                state.duration_sec.max(0.0),
+                state.playback_rate.clamp(0.1, 16.0),
+                state.aspect_ratio,
+                state.crop_mode,
+                state.sub_track_id,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_video_playback_state(&self, photo_id: i64) -> AppResult<Option<VideoPlaybackState>> {
+        let conn = self.read_lock()?;
+        conn.query_row(
+            "SELECT photo_id, position_sec, duration_sec, playback_rate, aspect_ratio, crop_mode, sub_track_id, updated_at
+             FROM video_playback_state WHERE photo_id = ?1",
+            params![photo_id],
+            |row| {
+                Ok(VideoPlaybackState {
+                    photo_id: row.get(0)?,
+                    position_sec: row.get(1)?,
+                    duration_sec: row.get(2)?,
+                    playback_rate: row.get(3)?,
+                    aspect_ratio: row.get(4)?,
+                    crop_mode: row.get(5)?,
+                    sub_track_id: row.get(6)?,
+                    updated_at: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(AppError::from)
+    }
+
+    pub fn list_video_bookmarks(&self, photo_id: i64) -> AppResult<Vec<VideoBookmark>> {
+        let conn = self.read_lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, photo_id, time_sec, label, created_at
+             FROM video_bookmarks WHERE photo_id = ?1 ORDER BY time_sec ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![photo_id], |row| {
+            Ok(VideoBookmark {
+                id: row.get(0)?,
+                photo_id: row.get(1)?,
+                time_sec: row.get(2)?,
+                label: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn add_video_bookmark(
+        &self,
+        photo_id: i64,
+        time_sec: f64,
+        label: &str,
+    ) -> AppResult<VideoBookmark> {
+        let now = now_ms();
+        let clean = label.trim();
+        let final_label = if clean.is_empty() {
+            "Bookmark".to_string()
+        } else {
+            clean.to_string()
+        };
+        let safe_time = if time_sec.is_finite() && time_sec >= 0.0 {
+            time_sec
+        } else {
+            0.0
+        };
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO video_bookmarks (photo_id, time_sec, label, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![photo_id, safe_time, final_label, now],
+        )?;
+        let id = conn.last_insert_rowid();
+        Ok(VideoBookmark {
+            id,
+            photo_id,
+            time_sec: safe_time,
+            label: final_label,
+            created_at: now,
+        })
+    }
+
+    pub fn rename_video_bookmark(&self, bookmark_id: i64, label: &str) -> AppResult<()> {
+        let clean = label.trim();
+        if clean.is_empty() {
+            return Err(AppError::InvalidPath(
+                "Bookmark label cannot be empty".to_string(),
+            ));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE video_bookmarks SET label = ?1 WHERE id = ?2",
+            params![clean, bookmark_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_video_bookmark(&self, bookmark_id: i64) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM video_bookmarks WHERE id = ?1",
+            params![bookmark_id],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1123,6 +1414,7 @@ mod tests {
             orientation: 1,
             taken_at: 1000,
             modified_at: 1000,
+            duration_ms: None,
             size_bytes: 123,
             camera_make: None,
             camera_model: None,
@@ -1138,7 +1430,7 @@ mod tests {
 
     #[test]
     fn remove_photo_by_path_matches_unc_and_plain_variants() {
-        let dir = std::env::temp_dir().join(format!("mediapeak_test_{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("vistra_test_{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = LibraryDb::open(&dir.join("test.db")).unwrap();
         let folder = db.add_folder(&dir).unwrap();
@@ -1155,7 +1447,7 @@ mod tests {
 
     #[test]
     fn remove_photos_in_dir_and_prune_missing_photos_work() {
-        let dir = std::env::temp_dir().join(format!("mediapeak_prune_{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("vistra_prune_{}", now_ms()));
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         let existing_file = dir.join("keep.jpg");
@@ -1179,6 +1471,65 @@ mod tests {
 
         let remaining = db.list_paths_for_folder(folder.id).unwrap();
         assert_eq!(remaining.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn query_photos_empty_extensions_returns_empty_not_all() {
+        let dir = std::env::temp_dir().join(format!("vistra_empty_ext_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = LibraryDb::open(&dir.join("test.db")).unwrap();
+        let folder = db.add_folder(&dir).unwrap();
+        db.upsert_photo(folder.id, &dir.join("a.jpg"), &dummy_meta(), None).unwrap();
+        db.upsert_photo(folder.id, &dir.join("b.mp4"), &dummy_meta(), None).unwrap();
+
+        let res = db
+            .query_photos(&PhotoQuery {
+                extensions: Some(Vec::new()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.total, 0);
+        assert!(res.items.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playback_state_and_bookmarks_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("vistra_vlc_db_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = LibraryDb::open(&dir.join("test.db")).unwrap();
+        let folder = db.add_folder(&dir).unwrap();
+        let pid = db
+            .upsert_photo(folder.id, &dir.join("clip.mp4"), &dummy_meta(), None)
+            .unwrap();
+
+        db.save_video_playback_state(&VideoPlaybackState {
+            photo_id: pid,
+            position_sec: 42.5,
+            duration_sec: 120.0,
+            playback_rate: 1.5,
+            aspect_ratio: "16:9".to_string(),
+            crop_mode: "default".to_string(),
+            sub_track_id: Some("emb-0".to_string()),
+            updated_at: 0,
+        })
+        .unwrap();
+
+        let loaded = db.get_video_playback_state(pid).unwrap().expect("saved state");
+        assert!((loaded.position_sec - 42.5).abs() < 0.01);
+        assert_eq!(loaded.aspect_ratio, "16:9");
+
+        let bm = db.add_video_bookmark(pid, 15.25, "Intro").unwrap();
+        assert_eq!(bm.label, "Intro");
+        db.rename_video_bookmark(bm.id, "Opening").unwrap();
+        let list = db.list_video_bookmarks(pid).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].label, "Opening");
+        db.delete_video_bookmark(bm.id).unwrap();
+        assert!(db.list_video_bookmarks(pid).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

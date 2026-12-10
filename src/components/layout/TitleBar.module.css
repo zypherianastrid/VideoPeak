@@ -19,6 +19,27 @@
   backdrop-filter: var(--mica-blur);
 }
 
+.titlebarVideo {
+  background-color: #090b10;
+  color: #a3a9b8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  transition: none;
+}
+
+:global([data-mica="true"]) .titlebar.titlebarVideo {
+  background-color: #090b10;
+  backdrop-filter: none;
+}
+
+.titlebarVideo .winControl:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #eef0f5;
+}
+
+.titlebarVideo .winControl:active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
 .dragRegion {
   flex: 1;
   height: 100%;

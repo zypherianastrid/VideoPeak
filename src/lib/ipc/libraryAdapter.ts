@@ -1,6 +1,7 @@
 import {
   addLibraryFolder,
   addToAlbum,
+  addVideoBookmark,
   batchRenamePhotos,
   cancelPcScan,
   copyImageToClipboard,
@@ -9,14 +10,18 @@ import {
   createAlbum,
   deleteAlbum,
   deletePhotos,
+  deleteVideoBookmark,
   exportPhotoCopy,
   getFileAssociationStatus,
   getFullImageUrl,
   getPhotoDetail,
   getThumbnailUrl,
+  getVideoChapters,
+  getVideoPlaybackState,
   getVideoSubtitles,
   listAlbums,
   listLibraryFolders,
+  listVideoBookmarks,
   loadSubtitleFile,
   movePhotosToDir,
   openExternalPath,
@@ -29,6 +34,9 @@ import {
   removeLibraryFolder,
   renameAlbum,
   renamePhoto,
+  renameVideoBookmark,
+  saveVideoFrame,
+  saveVideoPlaybackState,
   saveViewerTransform,
   scanAllPcPhotos,
   scanLibrary,
@@ -36,16 +44,21 @@ import {
   setDesktopWallpaper,
   setPhotoRating,
   setPhotoTags,
+  setVideoDurationMs,
   toggleFavorite,
   type AlbumItem,
   type FileAssociationStatus,
   type LibraryFolder,
+  type OpenInExplorerTarget,
   type PhotoDetail,
   type PhotoItem,
   type PhotoQuery,
   type PhotoQueryResult,
   type ScanSummary,
   type SubtitleTrack,
+  type VideoBookmark,
+  type VideoChapter,
+  type VideoPlaybackState,
 } from "./library";
 import { DEMO_VIDEO_DATA_URI } from "./demoVideo";
 import { IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, isVideoItem, makeVideoPosterDataUri } from "./mediaTypes";
@@ -80,7 +93,7 @@ export function resolvePhotoThumbSrc(photo: PhotoItem): string {
 
 const mockEditedDataUrls = new Map<number, string>();
 
-/** Exact scenic landscape artwork from MediaPeak Viewer for browser demo mode, or WebM data URI for videos. */
+/** Exact scenic landscape artwork from Vistra Viewer for browser demo mode, or WebM data URI for videos. */
 export function resolvePhotoFullSrc(photo: PhotoItem, version = 0): string {
   if (isTauriRuntime()) {
     return getFullImageUrl(photo.id, photo.modifiedAt + version);
@@ -226,6 +239,7 @@ let mockPhotos: PhotoItem[] = [
     rating: 5,
     cameraMake: "Sony",
     cameraModel: "ZV-E10",
+    durationMs: 92_000,
   },
   {
     id: 27,
@@ -243,6 +257,7 @@ let mockPhotos: PhotoItem[] = [
     rating: 4,
     cameraMake: null,
     cameraModel: null,
+    durationMs: 47_000,
   },
   {
     id: 28,
@@ -260,6 +275,7 @@ let mockPhotos: PhotoItem[] = [
     rating: 4,
     cameraMake: null,
     cameraModel: null,
+    durationMs: 3_725_000,
   },
 ];
 
@@ -363,7 +379,7 @@ export const libraryAdapter = {
     if (query.minRating && query.minRating > 0) {
       items = items.filter((p) => p.rating >= (query.minRating ?? 0));
     }
-    if (query.extensions && query.extensions.length > 0) {
+    if (query.extensions !== undefined) {
       const extSet = new Set(query.extensions.map((e) => e.toLowerCase()));
       items = items.filter((p) => extSet.has(p.extension.toLowerCase()));
     }
@@ -483,12 +499,17 @@ export const libraryAdapter = {
     return photoIds.length;
   },
 
-  async openInExplorer(path: string): Promise<void> {
-    if (isTauriRuntime()) return openInExplorer(path);
+  async openInExplorer(target: OpenInExplorerTarget): Promise<void> {
+    if (isTauriRuntime()) return openInExplorer(target);
   },
 
-  async openExternalPlayer(path: string): Promise<void> {
-    if (isTauriRuntime()) return openExternalPlayer(path);
+  async openExternalPlayer(photoId: number): Promise<void> {
+    if (isTauriRuntime()) return openExternalPlayer(photoId);
+  },
+
+  async saveVideoFrame(path: string, bytes: Uint8Array | readonly number[]): Promise<string> {
+    if (isTauriRuntime()) return saveVideoFrame(path, bytes);
+    return path;
   },
 
   async getVideoSubtitles(photoId: number): Promise<readonly SubtitleTrack[]> {
@@ -507,6 +528,70 @@ export const libraryAdapter = {
         ],
       },
     ];
+  },
+
+  async getVideoChapters(photoId: number): Promise<readonly VideoChapter[]> {
+    if (isTauriRuntime()) return getVideoChapters(photoId);
+    const item = mockPhotos.find((p) => p.id === photoId);
+    if (!item || item.extension.toLowerCase() !== "mkv") return [];
+    return [
+      { title: "Intro", startSec: 0 },
+      { title: "Scene 1", startSec: 0.7 },
+    ];
+  },
+
+  async setVideoDurationMs(photoId: number, durationMs: number): Promise<void> {
+    if (isTauriRuntime()) return setVideoDurationMs(photoId, durationMs);
+    mockPhotos = mockPhotos.map((p) => (p.id === photoId ? { ...p, durationMs } : p));
+  },
+
+  async getVideoPlaybackState(photoId: number): Promise<VideoPlaybackState | null> {
+    if (isTauriRuntime()) return getVideoPlaybackState(photoId);
+    return mockPlaybackStates.get(photoId) ?? null;
+  },
+
+  async saveVideoPlaybackState(playbackState: VideoPlaybackState): Promise<void> {
+    if (isTauriRuntime()) return saveVideoPlaybackState(playbackState);
+    mockPlaybackStates.set(playbackState.photoId, playbackState);
+  },
+
+  async listVideoBookmarks(photoId: number): Promise<readonly VideoBookmark[]> {
+    if (isTauriRuntime()) return listVideoBookmarks(photoId);
+    return [...(mockBookmarks.get(photoId) ?? [])].sort((a, b) => a.timeSec - b.timeSec);
+  },
+
+  async addVideoBookmark(photoId: number, timeSec: number, label: string): Promise<VideoBookmark> {
+    if (isTauriRuntime()) return addVideoBookmark(photoId, timeSec, label);
+    const next: VideoBookmark = {
+      id: ++mockBookmarkSeq,
+      photoId,
+      timeSec,
+      label: label.trim() || "Bookmark",
+      createdAt: Date.now(),
+    };
+    const existing = mockBookmarks.get(photoId) ?? [];
+    mockBookmarks.set(photoId, [...existing, next]);
+    return next;
+  },
+
+  async renameVideoBookmark(bookmarkId: number, label: string): Promise<void> {
+    if (isTauriRuntime()) return renameVideoBookmark(bookmarkId, label);
+    for (const [pid, items] of mockBookmarks.entries()) {
+      mockBookmarks.set(
+        pid,
+        items.map((b) => (b.id === bookmarkId ? { ...b, label } : b)),
+      );
+    }
+  },
+
+  async deleteVideoBookmark(bookmarkId: number): Promise<void> {
+    if (isTauriRuntime()) return deleteVideoBookmark(bookmarkId);
+    for (const [pid, items] of mockBookmarks.entries()) {
+      mockBookmarks.set(
+        pid,
+        items.filter((b) => b.id !== bookmarkId),
+      );
+    }
   },
 
   async loadSubtitleFile(path: string): Promise<SubtitleTrack> {
@@ -736,3 +821,6 @@ export const libraryAdapter = {
 };
 
 const mockTags = new Map<number, string[]>();
+const mockPlaybackStates = new Map<number, VideoPlaybackState>();
+const mockBookmarks = new Map<number, VideoBookmark[]>();
+let mockBookmarkSeq = 100;

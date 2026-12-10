@@ -1,11 +1,11 @@
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgba};
 use tempfile::tempdir;
 
-use photopeak_lib::imaging::params::{
+use vistra_lib::imaging::params::{
     EditParams, ExportFormat, ExportOptions, MarkupKind, MarkupLayer, ResampleMethod, ResizeParams,
     RetouchKind, RetouchOp,
 };
-use photopeak_lib::imaging::pipeline::{
+use vistra_lib::imaging::pipeline::{
     apply_edit_pipeline, export_image_with_options, read_sidecar, remove_sidecar, sidecar_path_for,
     write_sidecar,
 };

@@ -1284,15 +1284,18 @@ pub fn sidecar_path_for(photo_path: &Path) -> PathBuf {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("photo");
-    photo_path.with_file_name(format!("{name}.mediapeak.json"))
+    photo_path.with_file_name(format!("{name}.vistra.json"))
 }
 
-fn legacy_sidecar_path_for(photo_path: &Path) -> PathBuf {
+fn legacy_sidecar_paths_for(photo_path: &Path) -> [PathBuf; 2] {
     let name = photo_path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("photo");
-    photo_path.with_file_name(format!("{name}.photopeak.json"))
+    [
+        photo_path.with_file_name(format!("{name}.mediapeak.json")),
+        photo_path.with_file_name(format!("{name}.photopeak.json")),
+    ]
 }
 
 // [OPTIMASI-#4] Batas ukuran file sidecar (4 MiB) + atomic write mencegah file korup/OOM.
@@ -1310,11 +1313,13 @@ pub fn write_sidecar(photo_path: &Path, params: &EditParams) -> AppResult<()> {
 
 pub fn read_sidecar(photo_path: &Path) -> AppResult<Option<EditParams>> {
     let primary = sidecar_path_for(photo_path);
-    let legacy = legacy_sidecar_path_for(photo_path);
+    let legacy = legacy_sidecar_paths_for(photo_path);
     let path = if primary.is_file() {
         primary
-    } else if legacy.is_file() {
-        legacy
+    } else if legacy[0].is_file() {
+        legacy[0].clone()
+    } else if legacy[1].is_file() {
+        legacy[1].clone()
     } else {
         return Ok(None);
     };
@@ -1335,9 +1340,10 @@ pub fn remove_sidecar(photo_path: &Path) -> AppResult<()> {
     if path.is_file() {
         fs::remove_file(path)?;
     }
-    let legacy = legacy_sidecar_path_for(photo_path);
-    if legacy.is_file() {
-        fs::remove_file(legacy)?;
+    for legacy in legacy_sidecar_paths_for(photo_path) {
+        if legacy.is_file() {
+            fs::remove_file(legacy)?;
+        }
     }
     Ok(())
 }

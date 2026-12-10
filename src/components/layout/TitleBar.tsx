@@ -6,11 +6,13 @@ import {
   subscribeWindowResize,
   toggleMaximizeWindow,
 } from "../../lib/ipc/window";
-import { MediaPeakAppIcon } from "../icons/MediaPeakLogo";
+import { VistraAppIcon } from "../icons/VistraLogo";
+import { cx } from "../ui/utils/keyboard";
 import styles from "./TitleBar.module.css";
 
 interface TitleBarProps {
   title?: string;
+  immersiveVideo?: boolean;
 }
 
 function handleActivateKey(e: KeyboardEvent<HTMLDivElement>, action: () => void): void {
@@ -20,7 +22,7 @@ function handleActivateKey(e: KeyboardEvent<HTMLDivElement>, action: () => void)
   }
 }
 
-export function TitleBar({ title = "MediaPeak" }: TitleBarProps) {
+export function TitleBar({ title = "Vistra", immersiveVideo = false }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -67,14 +69,18 @@ export function TitleBar({ title = "MediaPeak" }: TitleBarProps) {
   }, []);
 
   return (
-    <div className={styles.titlebar} data-testid="titlebar">
+    <div
+      className={cx(styles.titlebar, immersiveVideo && styles.titlebarVideo)}
+      data-testid="titlebar"
+      data-video-mode={immersiveVideo ? "true" : "false"}
+    >
       <div
         className={styles.dragRegion}
         data-tauri-drag-region=""
         data-testid="titlebar-drag"
         onDoubleClick={handleToggleMaximize}
       >
-        <MediaPeakAppIcon size={18} />
+        <VistraAppIcon size={18} />
         <span className={styles.titleText}>{title}</span>
       </div>
 

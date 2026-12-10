@@ -81,7 +81,7 @@ export async function subscribeWindowsAccentChange(
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   try {
-    return await listen<string>("mediapeak://system-accent-changed", (event) => {
+    return await listen<string>("vistra://system-accent-changed", (event) => {
       if (typeof event.payload === "string") {
         onChange(event.payload);
       }
@@ -102,5 +102,14 @@ export async function revealMainWindow(): Promise<void> {
     } catch {
       // Ignore fallback error
     }
+  }
+}
+
+export async function setWindowMica(enabled: boolean, dark: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke("set_window_mica", { enabled, dark });
+  } catch {
+    // Graceful no-op on Windows versions lacking DWM Mica
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open as openDialog } from "../../lib/ipc/dialog";
-import { MediaPeakWordmark } from "../../components/icons/MediaPeakLogo";
+import { VistraWordmark } from "../../components/icons/VistraLogo";
 import {
   Badge,
   Button,
@@ -19,11 +19,18 @@ import { clearCache, getCacheInfo, type FileAssociationStatus } from "../../lib/
 import { libraryAdapter } from "../../lib/ipc/libraryAdapter";
 import { isTauriRuntime } from "../../lib/ipc/window";
 import { useLibraryStore } from "../../stores/libraryStore";
+import type {
+  VlcGestureTrigger,
+  VlcRepeatMode,
+  VlcResumeBehavior,
+} from "../../features/viewer/vlc/vlcTypes";
 import {
   formatKeyboardEventCombo,
   SHORTCUT_DEFINITIONS,
   useSettingsStore,
   type ShortcutActionId,
+  type ShortcutCategory,
+  type ShortcutProfile,
 } from "../../stores/settingsStore";
 import { ACCENT_OPTIONS, useThemeStore, type ThemeMode } from "../../stores/themeStore";
 import { useToastStore } from "../../stores/toastStore";
@@ -58,12 +65,20 @@ export function SettingsView() {
   const language = useSettingsStore((s) => s.language);
   const defaultViewerZoom = useSettingsStore((s) => s.defaultViewerZoom);
   const defaultSlideshowSec = useSettingsStore((s) => s.defaultSlideshowSec);
+  const shortcutProfile = useSettingsStore((s) => s.shortcutProfile);
   const shortcuts = useSettingsStore((s) => s.shortcuts);
+  const vlcGestureTrigger = useSettingsStore((s) => s.vlcGestureTrigger);
+  const vlcResumeBehavior = useSettingsStore((s) => s.vlcResumeBehavior);
+  const vlcDefaultRepeat = useSettingsStore((s) => s.vlcDefaultRepeat);
   const setLanguage = useSettingsStore((s) => s.setLanguage);
   const setDefaultViewerZoom = useSettingsStore((s) => s.setDefaultViewerZoom);
   const setDefaultSlideshowSec = useSettingsStore((s) => s.setDefaultSlideshowSec);
+  const applyShortcutProfile = useSettingsStore((s) => s.applyShortcutProfile);
   const updateShortcut = useSettingsStore((s) => s.updateShortcut);
   const resetShortcuts = useSettingsStore((s) => s.resetShortcuts);
+  const setVlcGestureTrigger = useSettingsStore((s) => s.setVlcGestureTrigger);
+  const setVlcResumeBehavior = useSettingsStore((s) => s.setVlcResumeBehavior);
+  const setVlcDefaultRepeat = useSettingsStore((s) => s.setVlcDefaultRepeat);
 
   useEffect(() => {
     const refreshAssocStatus = () => {
@@ -308,7 +323,7 @@ export function SettingsView() {
                   <div key={folder.id}>
                     {idx > 0 ? <div className={styles.cardDivider} /> : null}
                     <div className={styles.cardRow}>
-                      <span>{folder.path}</span>
+                      <span>{folder.path.replace(/^\\\\\?\\(?:UNC\\)?/i, "")}</span>
                       <IconButton
                         icon="close"
                         size="sm"
@@ -374,6 +389,61 @@ export function SettingsView() {
                 />
               </div>
 
+              <div className={styles.row} data-testid="settings-vlc-gesture">
+                <div>
+                  <div className={styles.label}>Gestur Mouse Pemutar Video</div>
+                  <div className={styles.hint}>
+                    Seret &gt;=30px pada pemutar video untuk volume, lompat waktu, atau jeda
+                  </div>
+                </div>
+                <SegmentedControl<VlcGestureTrigger>
+                  value={vlcGestureTrigger}
+                  onValueChange={setVlcGestureTrigger}
+                  ariaLabel="Pemicu gestur mouse video"
+                  options={[
+                    { value: "right-drag", label: "Klik Kanan" },
+                    { value: "middle-drag", label: "Klik Tengah" },
+                    { value: "off", label: "Nonaktif" },
+                  ]}
+                />
+              </div>
+
+              <div className={styles.row} data-testid="settings-vlc-resume">
+                <div>
+                  <div className={styles.label}>Lanjutkan Posisi Video</div>
+                  <div className={styles.hint}>
+                    Pulihkan timestamp terakhir saat membuka ulang video
+                  </div>
+                </div>
+                <SegmentedControl<VlcResumeBehavior>
+                  value={vlcResumeBehavior}
+                  onValueChange={setVlcResumeBehavior}
+                  ariaLabel="Perilaku lanjutkan posisi video"
+                  options={[
+                    { value: "ask", label: "Tanya" },
+                    { value: "always", label: "Otomatis" },
+                    { value: "never", label: "Dari Awal" },
+                  ]}
+                />
+              </div>
+
+              <div className={styles.row} data-testid="settings-vlc-repeat">
+                <div>
+                  <div className={styles.label}>Mode Ulangi Video Default</div>
+                  <div className={styles.hint}>Perilaku saat video selesai diputar</div>
+                </div>
+                <SegmentedControl<VlcRepeatMode>
+                  value={vlcDefaultRepeat}
+                  onValueChange={setVlcDefaultRepeat}
+                  ariaLabel="Mode ulangi video default"
+                  options={[
+                    { value: "off", label: "Mati" },
+                    { value: "one", label: "1 Video" },
+                    { value: "all", label: "Playlist" },
+                  ]}
+                />
+              </div>
+
               <div className={styles.assocCard} data-testid="settings-file-associations">
                 <div className={styles.assocHeader}>
                   <div>
@@ -386,7 +456,7 @@ export function SettingsView() {
                     <div className={styles.hint} style={{ marginTop: 4 }}>
                       Windows 11 mengunci asosiasi aktif (UserChoice/UCPD), sehingga aplikasi tidak
                       diizinkan mengganti default format lain secara diam-diam. Format baru otomatis
-                      memakai MediaPeak; format yang sudah terkunci dipilih lewat Pengaturan
+                      memakai Vistra; format yang sudah terkunci dipilih lewat Pengaturan
                       Windows.
                     </div>
                   </div>
@@ -420,10 +490,8 @@ export function SettingsView() {
             </>
           ) : tab === "shortcuts" ? (
             <>
-              <div className={styles.row} style={{ borderBottom: "none", paddingBottom: 4 }}>
-                <div className={styles.heading} style={{ margin: 0 }}>
-                  {t.settings.shortcuts}
-                </div>
+              <div className={styles.shortcutsHeaderRow}>
+                <div className={styles.shortcutsTitle}>{t.settings.shortcuts}</div>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -434,38 +502,65 @@ export function SettingsView() {
                 </Button>
               </div>
 
-              {SHORTCUT_DEFINITIONS.map((def) => {
-                const isRec = recordingId === def.id;
-                const combo = shortcuts[def.id];
-                return (
-                  <div key={def.id} className={styles.row}>
-                    <span>{lang === "id" ? def.labelId : def.labelEn}</span>
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      data-testid={`shortcut-key-${def.id}`}
-                      className={cx(styles.shortcutPill, isRec && styles.shortcutPillRecording)}
-                      onClick={() => setRecordingId(def.id)}
-                      onKeyDown={onActivateKey(() => setRecordingId(def.id))}
-                    >
-                      {isRec ? "Tekan tombol..." : combo}
-                    </div>
-                  </div>
-                );
-              })}
+              <div className={styles.row} data-testid="settings-shortcut-profile">
+                <div>
+                  <div className={styles.label}>{t.settings.shortcutProfile}</div>
+                  <div className={styles.hint}>{t.settings.shortcutProfileHint}</div>
+                </div>
+                <SegmentedControl<ShortcutProfile>
+                  value={shortcutProfile}
+                  onValueChange={applyShortcutProfile}
+                  ariaLabel={t.settings.shortcutProfile}
+                  options={[
+                    { value: "vistra", label: "Vistra", testId: "profile-vistra" },
+                    { value: "vlc", label: "VLC", testId: "profile-vlc" },
+                  ]}
+                />
+              </div>
+
+              {(
+                [
+                  { key: "general" as ShortcutCategory, title: t.settings.shortcutGeneral },
+                  { key: "photo" as ShortcutCategory, title: t.settings.shortcutPhoto },
+                  { key: "video" as ShortcutCategory, title: t.settings.shortcutVideo },
+                ] as const
+              ).map((group) => (
+                <div key={group.key} data-testid={`shortcut-group-${group.key}`}>
+                  <div className={styles.shortcutCategoryHeader}>{group.title}</div>
+                  {SHORTCUT_DEFINITIONS.filter((d) => d.category === group.key).map((def) => {
+                    const isRec = recordingId === def.id;
+                    const combo = shortcuts[def.id];
+                    return (
+                      <div key={def.id} className={styles.row}>
+                        <span>{lang === "id" ? def.labelId : def.labelEn}</span>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          data-testid={`shortcut-key-${def.id}`}
+                          className={cx(styles.shortcutPill, isRec && styles.shortcutPillRecording)}
+                          onClick={() => setRecordingId(def.id)}
+                          onKeyDown={onActivateKey(() => setRecordingId(def.id))}
+                        >
+                          {isRec ? "Tekan tombol..." : combo}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </>
           ) : (
             <>
               <div className={styles.heading}>{t.settings.about}</div>
               <div className={styles.aboutCard}>
-                <MediaPeakWordmark height={40} />
+                <VistraWordmark height={48} />
                 <div data-testid="settings-about-version">
-                  <strong>MediaPeak v0.2.2</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
+                  <strong>Vistra v0.3.0</strong> · Windows x64 Desktop (Tauri 2 + Rust + React)
                 </div>
                 <div className={styles.hint}>
                   Penampil foto, pemutar video mode lanjutan &amp; editor non-destruktif yang cepat,
                   ringan, dengan cache thumbnail SQLite + Rayon dan dukungan sidecar
-                  `.mediapeak.json`.
+                  `.vistra.json`.
                 </div>
               </div>
             </>

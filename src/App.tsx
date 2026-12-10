@@ -4,11 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useThemeSync } from "./hooks/useThemeSync";
 import { AppShell } from "./components/layout/AppShell";
-import { ToastViewport } from "./components/ui";
+import { ErrorBoundary, ToastViewport } from "./components/ui";
 import { onIndexProgress, onLibraryChanged, onPcScanProgress } from "./lib/ipc/library";
 import { libraryAdapter } from "./lib/ipc/libraryAdapter";
 import { isTauriRuntime, revealMainWindow } from "./lib/ipc/window";
 import { useLibraryStore } from "./stores/libraryStore";
+import { useToastStore } from "./stores/toastStore";
 import { useViewerStore } from "./stores/viewerStore";
 
 export function App() {
@@ -47,8 +48,12 @@ export function App() {
         await refreshFoldersAndAlbums();
         await refreshPhotos();
         await openViewer(photo.id);
-      } catch {
-        // Ignore unsupported CLI argument or dropped non-image file
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Format berkas belum didukung";
+        useToastStore.getState().push({
+          title: `Gagal membuka berkas: ${message}`,
+          tone: "danger",
+        });
       }
     };
 
@@ -58,7 +63,7 @@ export function App() {
       }
     });
 
-    void listen<string[]>("mediapeak://open-args", (e) => {
+    void listen<string[]>("vistra://open-args", (e) => {
       if (active) void openFirstExternalPath(e.payload);
     }).then((fn) => {
       if (active) unlisteners.push(fn);
@@ -129,10 +134,10 @@ export function App() {
   ]);
 
   return (
-    <>
+    <ErrorBoundary section="Vistra">
       <AppShell />
       <ToastViewport />
-    </>
+    </ErrorBoundary>
   );
 }
 

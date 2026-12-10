@@ -13,6 +13,7 @@ export { Checkbox, type CheckboxProps, type CheckedState } from "./Checkbox";
 export { ColorPicker, type ColorPickerProps, type ColorPreset } from "./ColorPicker";
 export { Dialog, type DialogProps } from "./Dialog";
 export { Divider, type DividerProps } from "./Divider";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./ErrorBoundary";
 export { Icon, type IconName, type IconProps } from "./Icon";
 export { ContextMenu, Menu, type ContextMenuProps, type MenuItemDef, type MenuProps } from "./Menu";
 export { NumberField, type NumberFieldProps } from "./NumberField";

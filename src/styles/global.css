@@ -24,13 +24,18 @@ body,
     color var(--duration-normal) var(--ease-standard);
 }
 
+html[data-mica="true"] body,
+html[data-mica="true"] #root {
+  background-color: var(--color-bg-mica);
+}
+
 /* Custom focus-visible ring for all custom interactive elements */
 [tabindex]:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
-/* Standard 1.5px stroke icon utility matching PhotoPeak UI-project */
+/* Standard 1.5px stroke icon utility matching Vistra design system */
 .pp-icon {
   width: var(--icon-size);
   height: var(--icon-size);

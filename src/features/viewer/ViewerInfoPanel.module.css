@@ -12,6 +12,42 @@
   animation: pp-info-slide var(--duration-slow) var(--ease-standard);
 }
 
+.panelVideo {
+  background-color: #141416;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #ededed;
+  --color-bg-surface: #1e2024;
+  --color-bg-elevated: #26282e;
+  --color-bg-hover: #2d3038;
+  --color-bg-active: #343842;
+  --color-text-primary: #ededed;
+  --color-text-secondary: #c4c4c9;
+  --color-text-muted: #a1a1a6;
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.2);
+}
+
+.panelVideo .title,
+.panelVideo .val,
+.panelVideo .valWrap {
+  color: #ededed;
+}
+
+.panelVideo .key,
+.panelVideo .sectionLabel {
+  color: #a1a1a6;
+}
+
+.panelVideo .row {
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+.panelVideo .tagPill {
+  background-color: #232325;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #ededed;
+}
+
 .title {
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);

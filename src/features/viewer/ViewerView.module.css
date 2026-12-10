@@ -9,6 +9,19 @@
   animation: pp-viewer-in var(--duration-normal) var(--ease-standard);
 }
 
+.viewerVideo {
+  background-color: #090b10;
+  color: #ededed;
+  --color-bg-app: #090b10;
+  --color-bg-surface: #1e2024;
+  --color-bg-elevated: #26282e;
+  --color-bg-hover: #2d3038;
+  --color-text-primary: #ededed;
+  --color-text-secondary: #c4c4c9;
+  --color-text-muted: #a1a1a6;
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+}
+
 .fullscreen {
   position: fixed;
   inset: 0;
