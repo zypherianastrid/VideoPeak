@@ -559,8 +559,11 @@ export function SettingsView() {
                 </div>
                 <div className={styles.hint}>
                   Penampil foto, pemutar video mode lanjutan &amp; editor non-destruktif yang cepat,
-                  ringan, dengan cache thumbnail SQLite + Rayon dan dukungan sidecar
-                  `.vistra.json`.
+                  ringan, dengan cache thumbnail SQLite + Rayon dan dukungan sidecar{" "}
+                  <code style={{ fontFamily: "var(--font-mono)", fontSize: "0.92em" }}>
+                    .vistra.json
+                  </code>
+                  .
                 </div>
               </div>
             </>

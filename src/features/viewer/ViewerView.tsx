@@ -604,11 +604,15 @@ export function ViewerView({ onEnterEditor }: ViewerViewProps) {
     },
   ];
 
-  // [OPTIMASI-#7] Pusatkan filmstrip pada foto aktif agar foto indeks > 12 tetap tampil.
+  // [OPTIMASI-#7] Pusatkan filmstrip pada foto aktif agar foto indeks > filmLimit tetap tampil.
+  const filmLimit = infoOpen ? 9 : 12;
+  const half = Math.floor(filmLimit / 2);
   const activeIdx = photos.findIndex((p) => p.id === activePhoto.id);
   const filmStart =
-    activeIdx <= 6 ? 0 : Math.min(Math.max(0, photos.length - 12), Math.max(0, activeIdx - 6));
-  const filmWindow = photos.slice(filmStart, filmStart + 12);
+    activeIdx <= half
+      ? 0
+      : Math.min(Math.max(0, photos.length - filmLimit), Math.max(0, activeIdx - half));
+  const filmWindow = photos.slice(filmStart, filmStart + filmLimit);
 
   if (isVideoItem(activePhoto)) {
     const activeIdx = photos.findIndex((p) => p.id === activePhoto.id);

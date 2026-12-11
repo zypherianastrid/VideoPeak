@@ -127,9 +127,9 @@
 .popoverPanel {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 12px);
+  bottom: calc(100% + 48px);
   width: 348px;
-  max-height: 440px;
+  max-height: min(440px, calc(100vh - 200px));
   overflow-y: auto;
   padding: 16px;
   border-radius: var(--radius-lg);

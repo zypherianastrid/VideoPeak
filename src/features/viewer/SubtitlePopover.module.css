@@ -1,9 +1,10 @@
 .popover {
   position: absolute;
-  bottom: calc(100% + 12px);
+  bottom: calc(100% + 52px);
   left: 50%;
   transform: translateX(-50%);
   width: 280px;
+  max-height: min(520px, calc(100vh - 200px));
   display: flex;
   flex-direction: column;
   border-radius: 16px;
@@ -33,6 +34,7 @@
 }
 
 .tabHeader {
+  flex: none;
   display: flex;
   align-items: stretch;
   justify-content: space-between;
@@ -187,6 +189,7 @@
 }
 
 .previewPinned {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -215,6 +218,9 @@
 }
 
 .studioGrid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: 1fr 1fr;
   column-gap: 16px;
